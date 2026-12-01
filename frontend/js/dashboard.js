@@ -56,9 +56,42 @@ function setKpi(id, valeur) {
   if (el) el.textContent = valeur;
 }
 
-const invoiceStatus = invoice => String(invoice.status || '').toLowerCase().split('.').pop();
-const isSalesInvoice = invoice => !invoice.doc_type || ['invoice', 'facture'].includes(String(invoice.doc_type).toLowerCase().split('.').pop());
-const isPendingInvoice = invoice => ['pending', 'draft', 'validated', 'partially_paid', 'overdue'].includes(invoiceStatus(invoice));
+// Les API peuvent renvoyer les enums sous la forme "InvoiceStatus.PAID" ou "PAID".
+const normalizeEnum = value => String(value ?? '').trim().toLowerCase().split('.').pop();
+const invoiceStatus = invoice => normalizeEnum(invoice.status);
+const invoiceType = invoice => normalizeEnum(invoice.doc_type);
+const isSalesInvoice = invoice => !invoice.doc_type || ['invoice', 'facture'].includes(invoiceType(invoice));
+const isDraftInvoice = invoice => ['draft', 'brouillon'].includes(invoiceStatus(invoice));
+const isPaidInvoice = invoice => ['paid', 'payee', 'payée'].includes(invoiceStatus(invoice));
+const isPendingInvoice = invoice => ['pending', 'validated', 'partially_paid', 'partial', 'overdue', 'en_attente'].includes(invoiceStatus(invoice));
+
+function ensureInvoiceStatusKpis() {
+  const pending = document.getElementById('kpi-en-attente');
+  const section = pending?.closest('.kpi-section');
+  if (!section) return;
+
+  const addCard = (id, label, color) => {
+    if (document.getElementById(id)) return;
+    const card = document.createElement('div');
+    card.className = 'kpi-card clickable invoice-status-kpi';
+    card.style.setProperty('--invoice-kpi-color', color);
+    card.setAttribute('role', 'link');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('aria-label', `${label} — ouvrir les factures`);
+    card.innerHTML = `<p>${label}</p><h2 id="${id}">0</h2><span class="kpi-action-link">Voir les factures →</span>`;
+    card.addEventListener('click', () => { window.location.href = 'factures.html'; });
+    card.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        window.location.href = 'factures.html';
+      }
+    });
+    section.appendChild(card);
+  };
+
+  addCard('kpi-factures-payees', 'Factures payées', '#16a34a');
+  addCard('kpi-factures-brouillons', 'Brouillons', '#64748b');
+}
 
 async function chargerProduits() {
   const data = await apiFetch('/products/');
@@ -68,15 +101,18 @@ async function chargerProduits() {
 }
 
 async function chargerFactures() {
+  ensureInvoiceStatusKpis();
   const allInvoices = (await apiFetch('/invoices/')) || [];
   const invoices = allInvoices.filter(isSalesInvoice);
-  const pending = invoices.filter(isPendingInvoice).length;
-  const revenue = invoices
-    .filter(invoice => invoiceStatus(invoice) === 'paid')
-    .reduce((sum, invoice) => sum + (Number(invoice.total_ttc) || 0), 0);
+  const drafts = invoices.filter(isDraftInvoice).length;
+  const paidInvoices = invoices.filter(isPaidInvoice);
+  const pending = invoices.filter(invoice => isDraftInvoice(invoice) || isPendingInvoice(invoice)).length;
+  const revenue = paidInvoices.reduce((sum, invoice) => sum + (Number(invoice.total_ttc) || 0), 0);
 
   setKpi('kpi-ca', formatFcfa(revenue));
   setKpi('kpi-en-attente', pending.toLocaleString('fr-FR'));
+  setKpi('kpi-factures-payees', paidInvoices.length.toLocaleString('fr-FR'));
+  setKpi('kpi-factures-brouillons', drafts.toLocaleString('fr-FR'));
 }
 
 function chargerClients() {
@@ -160,26 +196,29 @@ async function dessinerchartFactures() {
 
   const allInvoices = (await apiFetch('/invoices/')) || [];
   const invoices = allInvoices.filter(isSalesInvoice);
-  const statuses = invoices.map(invoiceStatus);
+  const drafts = invoices.filter(isDraftInvoice).length;
+  const paid = invoices.filter(isPaidInvoice).length;
+  const pending = invoices.filter(isPendingInvoice).length;
+  const cancelled = invoices.filter(invoiceStatus).filter(status => ['cancelled', 'canceled', 'annulee', 'annulée'].includes(status)).length;
+  const knownStatuses = ['paid', 'payee', 'payée', 'draft', 'brouillon', 'pending', 'validated', 'partially_paid', 'partial', 'overdue', 'en_attente', 'cancelled', 'canceled', 'annulee', 'annulée'];
+  const other = invoices.filter(invoice => !knownStatuses.includes(invoiceStatus(invoice))).length;
   const groups = [
-    { label: 'Payées', color: '#16a34a', count: statuses.filter(status => status === 'paid').length },
-    { label: 'En attente', color: '#d97706', count: invoices.filter(isPendingInvoice).length },
-    { label: 'Annulées', color: '#dc2626', count: statuses.filter(status => status === 'cancelled').length },
-    { label: 'Autres statuts', color: '#64748b', count: statuses.filter(status => !['paid', 'pending', 'draft', 'validated', 'partially_paid', 'overdue', 'cancelled'].includes(status)).length }
+    { label: 'Payées', color: '#16a34a', count: paid },
+    { label: 'Brouillons', color: '#64748b', count: drafts },
+    { label: 'En attente', color: '#d97706', count: pending },
+    { label: 'Annulées', color: '#dc2626', count: cancelled },
+    { label: 'Autres statuts', color: '#2563eb', count: other }
   ].filter(group => group.count > 0);
 
   facturesChartInstance?.destroy();
   const hasInvoices = invoices.length > 0;
-  const labels = hasInvoices ? groups.map(group => group.label) : ['Aucune facture'];
+  const labels = hasInvoices ? groups.map(group => `${group.label} (${group.count})`) : ['Aucune facture'];
   const values = hasInvoices ? groups.map(group => group.count) : [1];
   const colors = hasInvoices ? groups.map(group => group.color) : ['#e2e8f0'];
 
   facturesChartInstance = new Chart(canvas, {
     type: 'doughnut',
-    data: {
-      labels,
-      datasets: [{ data: values, backgroundColor: colors, borderWidth: 0 }]
-    },
+    data: { labels, datasets: [{ data: values, backgroundColor: colors, borderWidth: 0 }] },
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -188,7 +227,7 @@ async function dessinerchartFactures() {
         legend: { position: 'bottom', labels: { padding: 14, font: { size: 12 } } },
         tooltip: {
           enabled: hasInvoices,
-          callbacks: { label: context => ` ${context.label} : ${context.raw}` }
+          callbacks: { label: context => ` ${context.label}` }
         }
       }
     }
@@ -196,6 +235,7 @@ async function dessinerchartFactures() {
 }
 
 async function init() {
+  ensureInvoiceStatusKpis();
   afficherDate();
   await Promise.all([chargerProduits(), chargerFactures()]);
   chargerClients();
