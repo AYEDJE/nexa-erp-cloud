@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import Optional, List
 
 
@@ -35,7 +35,15 @@ class UserResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+    tenant_id: str | None = None  # optionnel : déduit si l'email n'a qu'une entreprise
 
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str = Field(min_length=12)
+
+    
 # --- Schémas 2FA / MFA ---
 class TwoFactorSetupResponse(BaseModel):
     secret: str

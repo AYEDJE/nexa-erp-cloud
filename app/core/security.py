@@ -39,6 +39,12 @@ def get_password_hash(password: str) -> str:
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode("utf-8")[:72], salt).decode("utf-8")
 
+def create_password_reset_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
+    to_encode.update({"exp": expire, "token_type": "reset_password"})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
 
 # --- 2. GESTION DES JETONS JWT (Access, Refresh & Temp) ---
 

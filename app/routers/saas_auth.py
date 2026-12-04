@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -177,5 +179,69 @@ def login_for_access_token(
             "requires_2fa": False,
             **_workspace_payload(company, user_type),
         }
+    finally:
+        tenant_db.close()
+
+#--------------------------------
+@router.post("/forgot-password")
+def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_central_db)):
+    email = normalize_email(str(body.email))
+
+    query = central.query(TenantUserRegistryORM).filter_by(email=email, is_active=True)
+    if body.tenant_id:
+        mappings = query.filter_by(tenant_id=normalize_tenant_id(body.tenant_id)).all()
+    else:
+        mappings = query.all()
+
+    # Réponse identique dans tous les cas (anti-énumération de comptes)
+    generic = {"message": "Si un compte existe pour cet e-mail, un lien de réinitialisation vient d'être envoyé."}
+    if len(mappings) != 1:
+        return generic
+
+    tenant_id = mappings[0].tenant_id
+    token = create_password_reset_token({"sub": email, "tenant_id": tenant_id})
+    base = os.getenv("FRONTEND_URL", "http://127.0.0.1:5500/frontend").rstrip("/")
+    link = f"{base}/reset-password.html?token={token}"
+
+    mail_status, detail = send_email(
+        email,
+        "NexaERP — Réinitialisation de votre mot de passe",
+        f"Bonjour,\n\nCliquez sur ce lien pour choisir un nouveau mot de passe (valable 30 minutes) :\n{link}\n\n"
+        "Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.",
+    )
+    print(f"[forgot-password] email={email} tenant={tenant_id} statut={mail_status} ({detail})")
+    return generic
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_central_db)):
+    payload = decode_jwt_token(body.token)
+    if payload.get("token_type") != "reset_password":
+        raise HTTPException(status_code=400, detail="Lien invalide ou expiré.")
+
+    email = normalize_email(payload["sub"])
+    tenant_id = payload["tenant_id"]
+
+    company = central.query(CompanyRegistryORM).filter_by(tenant_id=tenant_id).first()
+    if not company:
+        raise HTTPException(status_code=400, detail="Lien invalide.")
+
+    tenant_db = get_tenant_sessionmaker(tenant_id)()
+    try:
+        user = tenant_db.query(UserORM).filter_by(email=email, tenant_id=tenant_id).first()
+        if not user:
+            raise HTTPException(status_code=400, detail="Lien invalide.")
+
+        user.hashed_password = get_password_hash(body.new_password)
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        # Révoque toutes les sessions ouvertes par sécurité
+        tenant_db.query(UserSessionORM).filter_by(user_id=user.id, is_revoked=False)\
+            .update({"is_revoked": True}, synchronize_session=False)
+        tenant_db.commit()
+        return {"message": "Mot de passe modifié avec succès."}
+    except Exception:
+        tenant_db.rollback()
+        raise
     finally:
         tenant_db.close()
