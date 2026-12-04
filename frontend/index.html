@@ -8,6 +8,60 @@
     <link rel="stylesheet" href="css/dashboard.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="js/i18n.js"></script>
+    <script>
+(function () {
+  const CLIENT_ID = "911393548834-2lbhakjjorblf6mtnjglhu6laqsvd47r.apps.googleusercontent.com";
+
+function handleGoogleResponse(response) {
+    const errorMsg = document.getElementById("error-msg");
+    fetch(`${API}/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: response.credential })
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          errorMsg.textContent = data.detail || "Connexion Google impossible.";
+          errorMsg.style.display = "block";
+          return;
+        }
+        saveTokens(data.access_token, data.refresh_token);
+        try {
+          const payload = JSON.parse(atob(data.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+          saveCurrentUser({
+            username: (data.company_name || payload.tenant_id),
+            email: payload.sub,
+            tenant_id: payload.tenant_id,
+            user_type: payload.user_type,
+            company_name: data.company_name || payload.tenant_id,
+            database_name: data.database_name || null,
+            logical_database_name: data.logical_database_name || null,
+            environment_code: data.environment_code || null,
+            workspace: data.workspace || "entreprise"
+          });
+        } catch (e) {}
+        window.location.href = "dashboard.html";
+      })
+      .catch(() => {
+        errorMsg.textContent = "Impossible de contacter le serveur.";
+        errorMsg.style.display = "block";
+      });
+  }
+
+window.google.accounts.id.initialize({
+    client_id: CLIENT_ID,
+    callback: handleGoogleResponse
+  });
+  window.google.accounts.id.renderButton(document.getElementById("googleBtn"), {
+    theme: "outline",
+    size: "large",
+    width: 320,
+    text: "signin_with",
+    locale: "fr"
+  });
+})();
+</script>
 </head>
 <body class="login-page">
     <div class="login-box">
@@ -27,6 +81,60 @@
                     <a href="forgot-password.html">Mot de passe oublié ?</a>
                 </p>
             </div>
+            <script>
+(function () {
+  const CLIENT_ID = "911393548834-2lbhakjjorblf6mtnjglhu6laqsvd47r.apps.googleusercontent.com";
+
+function handleGoogleResponse(response) {
+    const errorMsg = document.getElementById("error-msg");
+    fetch(`${API}/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: response.credential })
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          errorMsg.textContent = data.detail || "Connexion Google impossible.";
+          errorMsg.style.display = "block";
+          return;
+        }
+        saveTokens(data.access_token, data.refresh_token);
+        try {
+          const payload = JSON.parse(atob(data.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+          saveCurrentUser({
+            username: (data.company_name || payload.tenant_id),
+            email: payload.sub,
+            tenant_id: payload.tenant_id,
+            user_type: payload.user_type,
+            company_name: data.company_name || payload.tenant_id,
+            database_name: data.database_name || null,
+            logical_database_name: data.logical_database_name || null,
+            environment_code: data.environment_code || null,
+            workspace: data.workspace || "entreprise"
+          });
+        } catch (e) {}
+        window.location.href = "dashboard.html";
+      })
+      .catch(() => {
+        errorMsg.textContent = "Impossible de contacter le serveur.";
+        errorMsg.style.display = "block";
+      });
+  }
+
+window.google.accounts.id.initialize({
+    client_id: CLIENT_ID,
+    callback: handleGoogleResponse
+  });
+  window.google.accounts.id.renderButton(document.getElementById("googleBtn"), {
+    theme: "outline",
+    size: "large",
+    width: 320,
+    text: "signin_with",
+    locale: "fr"
+  });
+})();
+</script>
             <div id="error-msg" style="display:none; padding:10px 14px; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; color:#b91c1c; font-size:13px; font-weight:500; margin-bottom:14px; text-align:left;"></div>
             <button type="submit" class="btn-login"><i class="fa-solid fa-right-to-bracket"></i> Se connecter</button>
             <div class="login-footer">
@@ -46,5 +154,59 @@
     </div>
 
 <script src="js/auth.js"></script>
+<script>
+(function () {
+  const CLIENT_ID = "911393548834-2lbhakjjorblf6mtnjglhu6laqsvd47r.apps.googleusercontent.com";
+
+function handleGoogleResponse(response) {
+    const errorMsg = document.getElementById("error-msg");
+    fetch(`${API}/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: response.credential })
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          errorMsg.textContent = data.detail || "Connexion Google impossible.";
+          errorMsg.style.display = "block";
+          return;
+        }
+        saveTokens(data.access_token, data.refresh_token);
+        try {
+          const payload = JSON.parse(atob(data.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+          saveCurrentUser({
+            username: (data.company_name || payload.tenant_id),
+            email: payload.sub,
+            tenant_id: payload.tenant_id,
+            user_type: payload.user_type,
+            company_name: data.company_name || payload.tenant_id,
+            database_name: data.database_name || null,
+            logical_database_name: data.logical_database_name || null,
+            environment_code: data.environment_code || null,
+            workspace: data.workspace || "entreprise"
+          });
+        } catch (e) {}
+        window.location.href = "dashboard.html";
+      })
+      .catch(() => {
+        errorMsg.textContent = "Impossible de contacter le serveur.";
+        errorMsg.style.display = "block";
+      });
+  }
+
+window.google.accounts.id.initialize({
+    client_id: CLIENT_ID,
+    callback: handleGoogleResponse
+  });
+  window.google.accounts.id.renderButton(document.getElementById("googleBtn"), {
+    theme: "outline",
+    size: "large",
+    width: 320,
+    text: "signin_with",
+    locale: "fr"
+  });
+})();
+</script>
 </body>
 </html>

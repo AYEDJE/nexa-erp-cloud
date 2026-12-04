@@ -2,14 +2,21 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from google.oauth2 import id_token as google_id_token
+from google.auth.transport import requests as google_requests
+
+from app.core.config import GOOGLE_CLIENT_ID
 from app.core.database import CentralSessionLocal, get_central_db
 from app.core.security import (
     compute_device_fingerprint,
     create_access_token,
+    create_password_reset_token,
     create_refresh_token,
     create_temp_2fa_token,
+    decode_jwt_token,
     get_client_ip,
     get_password_hash,
     normalize_email,
@@ -21,6 +28,8 @@ from app.models.rbac import RoleORM
 from app.models.tenant_registry import CompanyRegistryORM, TenantUserRegistryORM
 from app.models.user import Token, UserCreate, UserORM, UserResponse, UserType
 from app.models.security import UserDeviceORM, UserSessionORM
+from app.schemas.user import ForgotPasswordRequest, ResetPasswordRequest
+from app.services.mailer import send_email
 from app.services.saas_platform_service import ALLOWED_PLANS, record_login_event
 from app.services.tenant_provisioning import provision_new_tenant
 
@@ -44,10 +53,16 @@ def register_user(user_in: UserCreate, central: Session = Depends(get_central_db
     email = normalize_email(str(user_in.email))
     tenant_id = normalize_tenant_id(user_in.tenant_id)
     if user_in.user_type == UserType.SUPER_ADMIN:
-        raise HTTPException(status_code=403, detail="Le super administrateur est un compte de la plateforme, pas un utilisateur d'entreprise.")
+        raise HTTPException(
+            status_code=403,
+            detail="Le super administrateur est un compte de la plateforme, pas un utilisateur d'entreprise.",
+        )
     plan = (user_in.plan or "trial").strip().lower()
     if plan not in ALLOWED_PLANS:
-        raise HTTPException(status_code=422, detail="Formule inconnue. Valeurs acceptées : trial, business, enterprise.")
+        raise HTTPException(
+            status_code=422,
+            detail="Formule inconnue. Valeurs acceptées : trial, business, enterprise.",
+        )
     if central.query(TenantUserRegistryORM).filter_by(email=email, tenant_id=tenant_id).first():
         raise HTTPException(status_code=400, detail="Cet utilisateur existe déjà dans cette entreprise.")
 
@@ -62,7 +77,10 @@ def register_user(user_in: UserCreate, central: Session = Depends(get_central_db
             ),
         )
     if user_in.user_type != UserType.ADMIN:
-        raise HTTPException(status_code=422, detail="Le premier compte d'une entreprise doit être son administrateur.")
+        raise HTTPException(
+            status_code=422,
+            detail="Le premier compte d'une entreprise doit être son administrateur.",
+        )
     provision_new_tenant(
         tenant_id,
         company_name=user_in.company_name or tenant_id,
@@ -78,7 +96,10 @@ def register_user(user_in: UserCreate, central: Session = Depends(get_central_db
     try:
         existing = tenant_db.query(UserORM).filter(UserORM.email == email).first()
         if existing:
-            raise HTTPException(status_code=400, detail="Un utilisateur avec cet e-mail existe déjà dans cette entreprise.")
+            raise HTTPException(
+                status_code=400,
+                detail="Un utilisateur avec cet e-mail existe déjà dans cette entreprise.",
+            )
         user = UserORM(
             tenant_id=tenant_id,
             email=email,
@@ -90,7 +111,11 @@ def register_user(user_in: UserCreate, central: Session = Depends(get_central_db
         tenant_db.add(user)
         tenant_db.flush()
         if user.user_type == UserType.ADMIN or str(getattr(user.user_type, "value", user.user_type)) == UserType.ADMIN.value:
-            admin_role = tenant_db.query(RoleORM).filter_by(tenant_id=tenant_id, name="Administrateur d'entreprise").first()
+            admin_role = (
+                tenant_db.query(RoleORM)
+                .filter_by(tenant_id=tenant_id, name="Administrateur d'entreprise")
+                .first()
+            )
             if admin_role:
                 user.role_id = admin_role.id
         central.add(TenantUserRegistryORM(tenant_id=tenant_id, email=email, is_active=True))
@@ -119,58 +144,146 @@ def login_for_access_token(
         requested_tenant = normalize_tenant_id(requested_tenant)
         mappings = [mapping for mapping in mappings if mapping.tenant_id == requested_tenant]
     if len(mappings) != 1:
-        detail = "Tenant requis: cet e-mail est associé à plusieurs entreprises." if mappings else "E-mail ou mot de passe incorrect."
+        detail = (
+            "Tenant requis: cet e-mail est associé à plusieurs entreprises."
+            if mappings
+            else "E-mail ou mot de passe incorrect."
+        )
         record_login_event(email=email, success=False, ip_address=get_client_ip(request), detail="routing")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
     tenant_id = mappings[0].tenant_id
     company = central.query(CompanyRegistryORM).filter_by(tenant_id=tenant_id, status="active").first()
     if not company:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="L'environnement de cette entreprise n'est pas actif.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="L'environnement de cette entreprise n'est pas actif.",
+        )
 
     tenant_db = get_tenant_sessionmaker(tenant_id)()
     try:
-        user = tenant_db.query(UserORM).filter(UserORM.email == email, UserORM.tenant_id == tenant_id).first()
+        user = (
+            tenant_db.query(UserORM)
+            .filter(UserORM.email == email, UserORM.tenant_id == tenant_id)
+            .first()
+        )
         if not user or not verify_password(form_data.password, user.hashed_password):
             if user:
                 from app.services.access_trace import record_connection
-                record_connection(tenant_db, user, success=False, ip_address=get_client_ip(request), user_agent=request.headers.get("User-Agent", ""), detail="mot de passe incorrect")
+
+                record_connection(
+                    tenant_db,
+                    user,
+                    success=False,
+                    ip_address=get_client_ip(request),
+                    user_agent=request.headers.get("User-Agent", ""),
+                    detail="mot de passe incorrect",
+                )
                 tenant_db.commit()
-            record_login_event(email=email, tenant_id=tenant_id, success=False, ip_address=get_client_ip(request), detail="credentials")
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="E-mail ou mot de passe incorrect.", headers={"WWW-Authenticate": "Bearer"})
+            record_login_event(
+                email=email,
+                tenant_id=tenant_id,
+                success=False,
+                ip_address=get_client_ip(request),
+                detail="credentials",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="E-mail ou mot de passe incorrect.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         if not user.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur inactif.")
 
         from app.core.rbac import canonical_user_type
+
         user_type = canonical_user_type(user.user_type)
         if user.is_two_factor_enabled:
-            temp_token = create_temp_2fa_token({"sub": user.email, "tenant_id": tenant_id, "user_id": user.id, "user_type": user_type})
-            record_login_event(email=email, tenant_id=tenant_id, success=True, ip_address=get_client_ip(request), detail="2fa_challenge")
-            return {"requires_2fa": True, "temp_token": temp_token, "token_type": "bearer", **_workspace_payload(company, user_type)}
+            temp_token = create_temp_2fa_token(
+                {"sub": user.email, "tenant_id": tenant_id, "user_id": user.id, "user_type": user_type}
+            )
+            record_login_event(
+                email=email,
+                tenant_id=tenant_id,
+                success=True,
+                ip_address=get_client_ip(request),
+                detail="2fa_challenge",
+            )
+            return {
+                "requires_2fa": True,
+                "temp_token": temp_token,
+                "token_type": "bearer",
+                **_workspace_payload(company, user_type),
+            }
 
         client_ip = get_client_ip(request)
         user_agent = request.headers.get("User-Agent", "")
         ua = parse_user_agent(user_agent)
         device_fp = compute_device_fingerprint(client_ip, user_agent)
-        device = tenant_db.query(UserDeviceORM).filter_by(user_id=user.id, device_identifier=device_fp).first()
+        device = (
+            tenant_db.query(UserDeviceORM)
+            .filter_by(user_id=user.id, device_identifier=device_fp)
+            .first()
+        )
         if device and device.status == "blocked":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cet appareil est bloqué.")
         if not device:
-            tenant_db.add(UserDeviceORM(tenant_id=tenant_id, user_id=user.id, device_identifier=device_fp, device_name=ua["device"], os=ua["os"], browser=ua["browser"], last_ip=client_ip, status="authorized"))
+            tenant_db.add(
+                UserDeviceORM(
+                    tenant_id=tenant_id,
+                    user_id=user.id,
+                    device_identifier=device_fp,
+                    device_name=ua["device"],
+                    os=ua["os"],
+                    browser=ua["browser"],
+                    last_ip=client_ip,
+                    status="authorized",
+                )
+            )
         else:
             device.last_seen = __import__("datetime").datetime.utcnow()
             device.last_ip = client_ip
 
         user.failed_login_attempts = 0
         user.locked_until = None
-        refresh_token, jti, refresh_exp = create_refresh_token({"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id})
-        access_token = create_access_token({"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id, "jti": jti})
+        refresh_token, jti, refresh_exp = create_refresh_token(
+            {"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id}
+        )
+        access_token = create_access_token(
+            {"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id, "jti": jti}
+        )
         from app.services.session_guard import start_unique_session
-        start_unique_session(tenant_db, tenant_id=tenant_id, user_id=user.id, jti=jti, device_id=device_fp, ip_address=client_ip, user_agent=user_agent, os_name=ua["os"], browser=ua["browser"], expires_at=refresh_exp)
+
+        start_unique_session(
+            tenant_db,
+            tenant_id=tenant_id,
+            user_id=user.id,
+            jti=jti,
+            device_id=device_fp,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            os_name=ua["os"],
+            browser=ua["browser"],
+            expires_at=refresh_exp,
+        )
         from app.services.access_trace import dispatch_login_notifications, record_connection
-        record_connection(tenant_db, user, success=True, ip_address=client_ip, user_agent=user_agent, detail="workspace")
+
+        record_connection(
+            tenant_db,
+            user,
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            detail="workspace",
+        )
         tenant_db.commit()
-        record_login_event(email=email, tenant_id=tenant_id, success=True, ip_address=client_ip, detail="workspace")
+        record_login_event(
+            email=email,
+            tenant_id=tenant_id,
+            success=True,
+            ip_address=client_ip,
+            detail="workspace",
+        )
         dispatch_login_notifications(tenant_id, user.id, client_ip)
         return {
             "access_token": access_token,
@@ -182,7 +295,9 @@ def login_for_access_token(
     finally:
         tenant_db.close()
 
-#--------------------------------
+
+# --- MOT DE PASSE OUBLIÉ / RÉINITIALISATION ---
+
 @router.post("/forgot-password")
 def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_central_db)):
     email = normalize_email(str(body.email))
@@ -194,7 +309,9 @@ def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_
         mappings = query.all()
 
     # Réponse identique dans tous les cas (anti-énumération de comptes)
-    generic = {"message": "Si un compte existe pour cet e-mail, un lien de réinitialisation vient d'être envoyé."}
+    generic = {
+        "message": "Si un compte existe pour cet e-mail, un lien de réinitialisation vient d'être envoyé."
+    }
     if len(mappings) != 1:
         return generic
 
@@ -236,12 +353,146 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
         user.failed_login_attempts = 0
         user.locked_until = None
         # Révoque toutes les sessions ouvertes par sécurité
-        tenant_db.query(UserSessionORM).filter_by(user_id=user.id, is_revoked=False)\
-            .update({"is_revoked": True}, synchronize_session=False)
+        tenant_db.query(UserSessionORM).filter_by(user_id=user.id, is_revoked=False).update(
+            {"is_revoked": True}, synchronize_session=False
+        )
         tenant_db.commit()
         return {"message": "Mot de passe modifié avec succès."}
     except Exception:
         tenant_db.rollback()
         raise
+    finally:
+        tenant_db.close()
+
+
+# --- CONNEXION AVEC GOOGLE ---
+
+class GoogleLoginRequest(BaseModel):
+    credential: str
+
+
+@router.post("/google", response_model=Token)
+def google_login(
+    body: GoogleLoginRequest,
+    request: Request,
+    central: Session = Depends(get_central_db),
+):
+    """Connexion via le bouton Google : vérifie le jeton, puis connecte le compte
+    NexaERP associé à cet e-mail (le même e-mail que la connexion classique)."""
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=500, detail="Connexion Google non configurée côté serveur.")
+
+    try:
+        info = google_id_token.verify_oauth2_token(
+            body.credential, google_requests.Request(), GOOGLE_CLIENT_ID
+        )
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Jeton Google invalide ou expiré.")
+
+    if info.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+        raise HTTPException(status_code=401, detail="Émetteur du jeton invalide.")
+    if not info.get("email_verified", False):
+        raise HTTPException(status_code=401, detail="L'e-mail Google n'est pas vérifié.")
+
+    email = normalize_email(info["email"])
+    mappings = central.query(TenantUserRegistryORM).filter_by(email=email, is_active=True).all()
+
+    if len(mappings) != 1:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Aucun compte NexaERP n'est associé à cet e-mail Google. "
+                "Créez d'abord votre espace entreprise avec cet e-mail, "
+                "puis la connexion Google fonctionnera."
+            ),
+        )
+
+    tenant_id = mappings[0].tenant_id
+    company = central.query(CompanyRegistryORM).filter_by(tenant_id=tenant_id, status="active").first()
+    if not company:
+        raise HTTPException(
+            status_code=403,
+            detail="L'environnement de cette entreprise n'est pas actif.",
+        )
+
+    tenant_db = get_tenant_sessionmaker(tenant_id)()
+    try:
+        user = tenant_db.query(UserORM).filter_by(email=email, tenant_id=tenant_id).first()
+        if not user or not user.is_active:
+            raise HTTPException(
+                status_code=403,
+                detail="Compte utilisateur introuvable ou inactif.",
+            )
+
+        client_ip = get_client_ip(request)
+        user_agent = request.headers.get("User-Agent", "")
+        ua = parse_user_agent(user_agent)
+        device_fp = compute_device_fingerprint(client_ip, user_agent)
+        device = (
+            tenant_db.query(UserDeviceORM)
+            .filter_by(user_id=user.id, device_identifier=device_fp)
+            .first()
+        )
+        if not device:
+            tenant_db.add(
+                UserDeviceORM(
+                    tenant_id=tenant_id,
+                    user_id=user.id,
+                    device_identifier=device_fp,
+                    device_name=ua["device"],
+                    os=ua["os"],
+                    browser=ua["browser"],
+                    last_ip=client_ip,
+                    status="authorized",
+                )
+            )
+        else:
+            device.last_seen = __import__("datetime").datetime.utcnow()
+            device.last_ip = client_ip
+
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        from app.core.rbac import canonical_user_type
+
+        user_type = canonical_user_type(user.user_type)
+        refresh_token, jti, refresh_exp = create_refresh_token(
+            {"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id}
+        )
+        access_token = create_access_token(
+            {"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id, "jti": jti}
+        )
+        from app.services.session_guard import start_unique_session
+
+        start_unique_session(
+            tenant_db,
+            tenant_id=tenant_id,
+            user_id=user.id,
+            jti=jti,
+            device_id=device_fp,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            os_name=ua["os"],
+            browser=ua["browser"],
+            expires_at=refresh_exp,
+        )
+        from app.services.access_trace import record_connection
+
+        record_connection(
+            tenant_db,
+            user,
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            detail="google",
+        )
+        tenant_db.commit()
+
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "bearer",
+            "requires_2fa": False,
+            **_workspace_payload(company, user_type),
+        }
     finally:
         tenant_db.close()

@@ -193,3 +193,9 @@ def get_current_tenant_id(x_tenant_id: str = Header(default=..., alias="X-Tenant
             detail="Le header X-Tenant-ID est obligatoire pour cette action."
         )
     return x_tenant_id
+
+def create_password_reset_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
+    to_encode.update({"exp": expire, "token_type": "reset_password"})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)

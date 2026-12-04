@@ -23,4 +23,6 @@ AI_TIMEOUT_SECONDS = int(os.getenv("AI_TIMEOUT_SECONDS", "30"))
 
 HF_MODEL = os.getenv("HF_MODEL", AI_MODEL)         
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip()        
-HF_DEVICE = os.getenv("HF_DEVICE", "cpu")           
+HF_DEVICE = os.getenv("HF_DEVICE", "cpu")         
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
