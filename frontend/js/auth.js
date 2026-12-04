@@ -33,7 +33,7 @@ window.NexaTenant = {
         tenant_id: 'entreprise_demo',
         company_name: 'Nexa ERP Démo',
         username: 'Admin Principal',
-        email: 'admin@nexa.local',
+        email: 'ayedjeblessing83@gmail.com',
         password: 'admin',
         user_type: 'admin',
         is_active: true
