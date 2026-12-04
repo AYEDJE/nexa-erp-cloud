@@ -6,6 +6,12 @@ from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 
+def _fmt_amount(value: Any) -> str:
+    """Formate un montant FCFA proprement (sans décimales inutiles si entier)."""
+    num = float(value or 0.0)
+    if abs(num - round(num)) < 0.005:
+        return f"{round(num):,}".replace(",", " ")
+    return f"{num:,.2f}".replace(",", " ")
 
 def generate_docx_document(
     doc_type: str,
@@ -89,8 +95,8 @@ def generate_docx_document(
             row_cells[0].text = str(item.get("product_name", "Article"))
             row_cells[1].text = str(item.get("unit", "U"))
             row_cells[2].text = str(item.get("quantity", 1))
-            row_cells[3].text = f"{float(item.get('unit_price_ht', 0.0)):,.2f}"
-            row_cells[4].text = f"{float(item.get('total_ht', 0.0)):,.2f}"
+            row_cells[3].text = _fmt_amount(item.get('unit_price_ht', 0.0))
+            row_cells[4].text = _fmt_amount(item.get('total_ht', 0.0))
 
         doc.add_paragraph()
 
@@ -102,9 +108,9 @@ def generate_docx_document(
 
     p_totaux = doc.add_paragraph()
     p_totaux.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    p_totaux.add_run(f"Total Hors Taxes (HT) : {total_ht:,.2f} {currency}\n")
-    p_totaux.add_run(f"Montant TVA : {tax_amount:,.2f} {currency}\n")
-    run_ttc = p_totaux.add_run(f"TOTAL TTC : {total_ttc:,.2f} {currency}\n")
+    p_totaux.add_run(f"Total Hors Taxes (HT) : {_fmt_amount(total_ht)} {currency}\n")
+    p_totaux.add_run(f"Montant TVA : {_fmt_amount(tax_amount)} {currency}\n")
+    run_ttc = p_totaux.add_run(f"TOTAL TTC : {_fmt_amount(total_ttc)} {currency}\n")
     run_ttc.bold = True
     run_ttc.font.size = Pt(13)
 

@@ -131,13 +131,19 @@ def _get_val(obj: Any, key: str, default: Any = "") -> Any:
     if isinstance(obj, dict):
         return obj.get(key, default)
     return getattr(obj, key, default)
-
+def _fmt_amount(value: Any) -> str:
+    """Formate un montant FCFA proprement (sans décimales inutiles si entier)."""
+    num = float(value or 0.0)
+    if abs(num - round(num)) < 0.005:
+        return f"{round(num):,}".replace(",", " ")
+    return f"{num:,.2f}".replace(",", " ")
 
 def generate_invoice_pdf(invoice_data: Any, lang: str = "fr") -> bytes:
     """
     Génère un flux binaire PDF professionnel pour un document de facturation.
     """
-    lang_code = lang.lower() if lang in ["fr", "en", "ar"] else "fr"
+    lang_normalized = str(lang or "fr").strip().lower()
+    lang_code = lang_normalized if lang_normalized in {"fr", "en", "ar"} else "fr"
     t = TRANSLATIONS[lang_code]
 
     buffer = io.BytesIO()
@@ -303,9 +309,9 @@ def generate_invoice_pdf(invoice_data: Any, lang: str = "fr") -> bytes:
             Paragraph(p_name, body_style),
             Paragraph(unit, body_style),
             Paragraph(str(qty), body_style),
-            Paragraph(f"{unit_p_ht:,.2f}", body_style),
+            Paragraph(_fmt_amount(unit_p_ht), body_style),
             Paragraph(f"{tva_rate:.1f}%", body_style),
-            Paragraph(f"{item_ht:,.2f}", body_style)
+            Paragraph(_fmt_amount(item_ht), body_style)
         ])
 
     items_table = Table(table_data, colWidths=[200, 50, 40, 80, 50, 100])
@@ -326,9 +332,9 @@ def generate_invoice_pdf(invoice_data: Any, lang: str = "fr") -> bytes:
     final_ttc = _get_val(invoice_data, "total_ttc", final_ht + final_tva)
 
     totals_data = [
-        [Paragraph(f"<b>{t['subtotal_ht']}</b>", body_style), Paragraph(f"{final_ht:,.2f} {t['currency']}", body_style)],
-        [Paragraph(f"<b>{t['vat_total']}</b>", body_style), Paragraph(f"{final_tva:,.2f} {t['currency']}", body_style)],
-        [Paragraph(f"<b>{t['total_ttc']}</b>", bold_style), Paragraph(f"<b>{final_ttc:,.2f} {t['currency']}</b>", bold_style)],
+        [Paragraph(f"<b>{t['subtotal_ht']}</b>", body_style), Paragraph(f"{_fmt_amount(final_ht)} {t['currency']}", body_style)],
+        [Paragraph(f"<b>{t['vat_total']}</b>", body_style), Paragraph(f"{_fmt_amount(final_tva)} {t['currency']}", body_style)],
+        [Paragraph(f"<b>{t['total_ttc']}</b>", bold_style), Paragraph(f"<b>{_fmt_amount(final_ttc)} {t['currency']}</b>", bold_style)],
     ]
 
     totals_table = Table(totals_data, colWidths=[350, 170])
