@@ -179,9 +179,8 @@ async function dessinerchartStock() {
   }));
   const labels = products.length ? products.map(product => product.name) : ['Aucun produit'];
   const values = products.length ? products.map(product => product.price * product.stock) : [0];
-  canvas.style.height = `${Math.max(280, labels.length * 32)}px`;
 
-  stockChartInstance = new Chart(canvas, {
+    stockChartInstance = new Chart(canvas, {
     type: 'bar',
     data: {
       labels,
@@ -189,7 +188,8 @@ async function dessinerchartStock() {
         label: 'Valeur du stock (FCFA)',
         data: values,
         backgroundColor: products.map(product => product.stock > 0 ? '#1a73e8' : '#cbd5e1'),
-        borderRadius: 6
+        borderRadius: 6,
+        barThickness: 22
       }]
     },
     options: {
@@ -210,7 +210,7 @@ async function dessinerchartStock() {
           beginAtZero: true,
           ticks: { callback: value => Number(value).toLocaleString('fr-FR') }
         },
-        y: { ticks: { autoSkip: false } }
+        y: { ticks: { autoSkip: false, font: { size: 11 } } }
       }
     }
   });
