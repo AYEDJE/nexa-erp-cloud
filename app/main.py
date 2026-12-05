@@ -31,6 +31,8 @@ from app.models.treasury import CashAccountORM, CashMovementORM
 import app.models.activity  # noqa: F401
 from app.models.security import UserSessionORM, UserDeviceORM, SecurityAlertORM
 from app.models.company import CompanyORM
+from app.api import warehouse, invoices, products, users, ai, purchases, treasury, security_trace, clients
+from app.models.client import ClientORM
 import app.models.audit
 import app.models.meeting 
 
@@ -58,6 +60,7 @@ app.include_router(saas_platform.router)
 app.include_router(saas_auth.router)
 app.include_router(auth.router)
 app.include_router(products.router)
+app.include_router(clients.router)
 app.include_router(users.router)
 app.include_router(invoices.router)
 app.include_router(warehouse.router)

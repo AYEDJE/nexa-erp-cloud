@@ -1,98 +1,73 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const token = sessionStorage.getItem("access_token");
-    if (!token) {
-        window.location.href = "index.html";
-        return;
-    }
+    const token = sessionStorage.getItem("access_token") || localStorage.getItem("access_token");
+    if (!token) { window.location.href = "index.html"; return; }
 
+const API = window.API || 'http://127.0.0.1:8000';
     const tableBody = document.getElementById("clients-table-body");
     const modal = document.getElementById("client-modal");
     const openModalBtn = document.getElementById("open-client-modal");
     const closeModalBtn = document.getElementById("close-modal");
     const clientForm = document.getElementById("client-form");
 
-    const kpiTotal = document.getElementById("kpi-total-clients");
+const kpiTotal = document.getElementById("kpi-total-clients");
     const kpiB2b = document.getElementById("kpi-b2b-count");
     const kpiB2c = document.getElementById("kpi-b2c-count");
     const kpiPortal = document.getElementById("kpi-portal-count");
 
-    // Données par défaut uniquement pour l'entreprise de démonstration
-    function getDefaultClientsForDemo() {
-        return [
-            {
-                id: 1,
-                code: "CLI-001",
-                name: "Société Commerciale Alpha",
-                type: "B2B",
-                tax_id: "1234567/A/M/000",
-                email: "direction@alpha.com",
-                phone: "+216 71 850 900",
-                city: "Tunis",
-                address: "Avenue Habib Bourguiba",
-                portal_active: true
-            },
-            {
-                id: 2,
-                code: "CLI-002",
-                name: "Cabinet Conseil Pro",
-                type: "B2B",
-                tax_id: "8765432/B/P/001",
-                email: "contact@conseilpro.fr",
-                phone: "+33 1 42 68 00 12",
-                city: "Paris",
-                address: "Boulevard Haussmann",
-                portal_active: true
-            }
-        ];
+let useBackend = true; // bascule automatique si le backend ne répond pas
+
+function authHeaders() { return { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }; }
+
+function escapeHtml(text) {
+        if (!text) return "";
+        return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
     }
 
-    // Récupérer les clients strictement isolés pour l'entreprise connectée
-    function getTenantClients() {
+// --- Fallback local (si backend indisponible) ---
+    function getLocalClients() {
         const tenantId = window.NexaTenant ? window.NexaTenant.getTenantId() : 'default';
-        const isSeedDemo = (tenantId === 'entreprise_demo');
-        const fallback = isSeedDemo ? getDefaultClientsForDemo() : [];
-
-        if (window.NexaTenant) {
-            return window.NexaTenant.getData('clients', fallback);
-        }
-        const key = `nexa_${tenantId}_clients`;
-        const stored = localStorage.getItem(key);
-        return stored ? JSON.parse(stored) : fallback;
+        try { return JSON.parse(localStorage.getItem(`nexa_${tenantId}_clients`)) || []; } catch (_) { return []; }
+    }
+    function saveLocalClients(list) {
+        const tenantId = window.NexaTenant ? window.NexaTenant.getTenantId() : 'default';
+        localStorage.setItem(`nexa_${tenantId}_clients`, JSON.stringify(list));
     }
 
-    function saveTenantClients(list) {
-        if (window.NexaTenant) {
-            window.NexaTenant.setData('clients', list);
-        } else {
-            const tenantId = 'default';
-            localStorage.setItem(`nexa_${tenantId}_clients`, JSON.stringify(list));
+// --- Lecture : backend puis fallback ---
+    async function fetchClients() {
+        let clients = [];
+        if (useBackend) {
+            try {
+                const res = await fetch(`${API}/clients/`, { headers: authHeaders() });
+                if (res.ok) {
+                    clients = await res.json();
+                } else if (res.status === 401) {
+                    window.location.href = "index.html";
+                    return;
+                } else {
+                    useBackend = false;
+                }
+            } catch (_) { useBackend = false; }
         }
-    }
-
-    function fetchClients() {
-        const clients = getTenantClients();
+        if (!useBackend) clients = getLocalClients();
         renderTable(clients);
         updateKPIs(clients);
     }
 
-    function updateKPIs(list) {
+function updateKPIs(list) {
         if (!list) return;
-        const total = list.length;
-        const b2b = list.filter(c => c.type === "B2B").length;
-        const b2c = list.filter(c => c.type === "B2C").length;
-        const portals = list.filter(c => c.portal_active).length;
-
-        if (kpiTotal) kpiTotal.textContent = total;
-        if (kpiB2b) kpiB2b.textContent = b2b;
-        if (kpiB2c) kpiB2c.textContent = b2c;
-        if (kpiPortal) kpiPortal.textContent = portals;
+        if (kpiTotal) kpiTotal.textContent = list.length;
+        if (kpiB2b) kpiB2b.textContent = list.filter(c => c.type === "B2B").length;
+        if (kpiB2c) kpiB2c.textContent = list.filter(c => c.type === "B2C").length;
+        if (kpiPortal) kpiPortal.textContent = list.filter(c => c.portal_active).length;
     }
 
-    function renderTable(clients) {
+function renderTable(clients) {
         const currentUser = window.NexaTenant ? window.NexaTenant.getCurrentUser() : {};
         const companyName = currentUser.company_name || currentUser.tenant_id || "votre entreprise";
 
-        if (!clients || clients.length === 0) {
+if (!clients || clients.length === 0) {
             tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 28px; color: #64748b;">
                 <i class="fa-solid fa-users" style="font-size:24px; color:#cbd5e1; margin-bottom:8px; display:block;"></i>
                 Aucun client enregistré pour <strong>${escapeHtml(companyName)}</strong>.<br>
@@ -101,12 +76,11 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        tableBody.innerHTML = clients.map(c => {
+tableBody.innerHTML = clients.map(c => {
             const badgeType = c.type === "B2B" ? "badge-b2b" : "badge-b2c";
-            const portalStatus = c.portal_active 
+            const portalStatus = c.portal_active
                 ? `<span style="color:#16a34a; font-weight:600; font-size:12px;"><i class="fa-solid fa-circle-check"></i> Actif</span>`
                 : `<span style="color:#94a3b8; font-size:12px;"><i class="fa-solid fa-circle-xmark"></i> Inactif</span>`;
-
             return `
             <tr>
                 <td><strong>${escapeHtml(c.code)}</strong></td>
@@ -132,122 +106,85 @@ document.addEventListener("DOMContentLoaded", () => {
                         <i class="fa-solid fa-trash"></i>
                     </button>
                 </td>
-            </tr>
-            `;
+            </tr>`;
         }).join("");
 
-        // Écouteurs pour facturer directement
-        document.querySelectorAll(".create-inv-btn").forEach(btn => {
+document.querySelectorAll(".create-inv-btn").forEach(btn => {
             btn.addEventListener("click", () => {
-                const clientName = decodeURIComponent(btn.dataset.name);
-                localStorage.setItem("prefill_invoice_customer", clientName);
+                localStorage.setItem("prefill_invoice_customer", decodeURIComponent(btn.dataset.name));
                 window.location.href = "factures.html";
             });
         });
-
-        // Écouteurs pour supprimer
         document.querySelectorAll(".delete-client-btn").forEach(btn => {
             btn.addEventListener("click", () => handleDeleteClient(btn.dataset.id));
         });
     }
 
-    function escapeHtml(text) {
-        if (!text) return "";
-        return String(text)
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#039;");
-    }
-
-    // Enregistrement d'un nouveau client
-    clientForm.addEventListener("submit", (e) => {
+// --- Création ---
+    clientForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-
-        const type = document.getElementById("client-type").value;
-        const taxId = document.getElementById("client-tax-id").value.trim() || "-";
-        const name = document.getElementById("client-name").value.trim();
-        const email = document.getElementById("client-email").value.trim();
-        const phone = document.getElementById("client-phone").value.trim();
-        const city = document.getElementById("client-city").value.trim();
-        const address = document.getElementById("client-address").value.trim();
-        const hasPortal = document.getElementById("client-portal-access") ? document.getElementById("client-portal-access").checked : false;
-
-        const list = getTenantClients();
-        const newId = list.length > 0 ? Math.max(...list.map(c => c.id)) + 1 : 1;
         const newClient = {
-            id: newId,
-            code: `CLI-${String(newId).padStart(3, '0')}`,
-            name: name,
-            type: type,
-            tax_id: taxId,
-            email: email,
-            phone: phone,
-            city: city,
-            address: address,
-            portal_active: hasPortal
+            code: "CLI-" + String(Date.now()).slice(-6), // code unique généré
+            name: document.getElementById("client-name").value.trim(),
+            type: document.getElementById("client-type").value,
+            tax_id: document.getElementById("client-tax-id").value.trim() || null,
+            email: document.getElementById("client-email").value.trim() || null,
+            phone: document.getElementById("client-phone").value.trim() || null,
+            city: document.getElementById("client-city").value.trim() || null,
+            address: document.getElementById("client-address").value.trim() || null,
+            portal_active: document.getElementById("client-portal-access")?.checked || false
         };
 
-        list.unshift(newClient);
-        saveTenantClients(list);
-
-        // Si l'accès portail client est activé, inscrire le tiers dans les accès de l'entreprise
-        if (hasPortal && window.NexaTenant) {
-            const tenantId = window.NexaTenant.getTenantId();
-            const tenantUsers = window.NexaTenant.getData('users', []);
-            const existingUser = tenantUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
-            if (!existingUser) {
-                tenantUsers.push({
-                    id: tenantUsers.length + 1,
-                    email: email,
-                    role_name: `Portail Client (${name})`,
-                    user_type: "external",
-                    is_active: true,
-                    is_two_factor_enabled: false
+if (useBackend) {
+            try {
+                const res = await fetch(`${API}/clients/`, {
+                    method: "POST", headers: authHeaders(), body: JSON.stringify(newClient)
                 });
-                window.NexaTenant.setData('users', tenantUsers);
-                window.NexaTenant.registerUser({
-                    email: email,
-                    tenant_id: tenantId,
-                    username: name,
-                    password: 'password123',
-                    user_type: 'external'
-                });
+                if (res.status === 401) { window.location.href = "index.html"; return; }
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    alert(`❌ ${err.detail || "Erreur lors de l'enregistrement."}`);
+                    return;
+                }
+            } catch (_) {
+                useBackend = false; // backend injoignable → mode local
             }
         }
+        if (!useBackend) {
+            const list = getLocalClients();
+            newClient.id = list.length ? Math.max(...list.map(c => c.id)) + 1 : 1;
+            list.unshift(newClient);
+            saveLocalClients(list);
+        }
 
-        modal.style.display = "none";
+modal.style.display = "none";
         clientForm.reset();
         fetchClients();
-        alert(`✅ Client « ${name} » enregistré avec succès dans votre espace entreprise !`);
+        alert(`✅ Client « ${newClient.name} » enregistré avec succès !`);
     });
 
-    function handleDeleteClient(clientId) {
+async function handleDeleteClient(clientId) {
         if (!confirm("Voulez-vous vraiment supprimer ce client ?")) return;
-        let list = getTenantClients();
-        list = list.filter(c => String(c.id) !== String(clientId));
-        saveTenantClients(list);
+        if (useBackend) {
+            try {
+                const res = await fetch(`${API}/clients/${clientId}`, {
+                    method: "DELETE", headers: authHeaders()
+                });
+                if (res.status === 401) { window.location.href = "index.html"; return; }
+                if (res.status === 403) { alert("⛔ Seuls les administrateurs peuvent supprimer un client."); return; }
+                if (!res.ok && res.status !== 204) { alert("❌ Suppression impossible."); return; }
+            } catch (_) { useBackend = false; }
+        }
+        if (!useBackend) {
+            saveLocalClients(getLocalClients().filter(c => String(c.id) !== String(clientId)));
+        }
         fetchClients();
     }
 
-    // Gestion de la modale
-    if (openModalBtn) {
-        openModalBtn.addEventListener("click", () => {
-            clientForm.reset();
-            modal.style.display = "block";
-        });
-    }
+// --- Modale ---
+    if (openModalBtn) openModalBtn.addEventListener("click", () => { clientForm.reset(); modal.style.display = "block"; });
+    if (closeModalBtn) closeModalBtn.addEventListener("click", () => { modal.style.display = "none"; });
+    window.addEventListener("click", (e) => { if (e.target === modal) modal.style.display = "none"; });
 
-    if (closeModalBtn) {
-        closeModalBtn.addEventListener("click", () => {
-            modal.style.display = "none";
-        });
-    }
-
-    window.addEventListener("click", (e) => {
-        if (e.target === modal) modal.style.display = "none";
-    });
-
-    fetchClients();
+fetchClients();
 });
