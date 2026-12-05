@@ -1,82 +1,81 @@
 # app/services/hf_service.py
-"""Hugging Face inference helper for Nexa ERP.
-
-The backend can switch between OpenAI/Gemini and Hugging Face via the
-environment variable ``AI_PROVIDER``. When ``AI_PROVIDER`` is set to
-``huggingface`` the code in ``ai_service.py`` imports ``infer_hf`` from this
-module and calls it directly.
-
-We use the ``transformers`` ``pipeline`` API with the ``text-generation``
-task (DeepSeek‑V4.1‑Flash is a decoder‑only model). The pipeline is cached
-as a singleton so the model is loaded only once per process.
-"""
+"""Appel du modèle Hugging Face via l'API en ligne (aucun téléchargement local)."""
 import logging
-from typing import Any, Optional
+from typing import Optional
 
-import os
-import torch
+import httpx
 from fastapi import HTTPException
-from transformers import pipeline, Pipeline
 
-from app.core.config import HF_MODEL, HF_TOKEN, HF_DEVICE
+from app.core.config import HF_MODEL, HF_TOKEN, AI_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
 
-def _create_pipeline() -> Pipeline:
-    """Initialise le pipeline Hugging Face.
+HF_API_URL = "https://router.huggingface.co/v1/chat/completions"
 
-    * ``HF_MODEL``  – nom du modèle HF (ex. ``deepseek-ai/DeepSeek-V4.1-Flash``).
-    * ``HF_TOKEN``  – token d’accès privé (facultatif, utilisé si le repo
-      est privé).
-    * ``HF_DEVICE`` – ``cpu`` ou ``cuda`` ; on vérifie la disponibilité du
-      GPU avant de choisir le device.
-    """
-    try:
-        auth = HF_TOKEN if HF_TOKEN else None
-        device = 0 if HF_DEVICE == "cuda" and torch.cuda.is_available() else -1
-        # ``text-generation`` convient à DeepSeek‑Flash.
-        return pipeline(
-            "text-generation",
-            model=HF_MODEL,
-            token=auth,
-            device=device,
-            temperature=0.7,
-            max_new_tokens=256,
-        )
-    except Exception as exc:
-        logger.error("Impossible d'initialiser le pipeline Hugging Face : %s", exc)
-        raise HTTPException(status_code=503,
-                            detail="Erreur d'initialisation du modèle Hugging Face") from exc
-
-# Cache global – lazily créé
-_hf_pipeline: Optional[Pipeline] = None
-
-def get_hf_pipeline() -> Pipeline:
-    """Retourne le pipeline singleton, le crée s’il n’existe pas encore."""
-    global _hf_pipeline
-    if _hf_pipeline is None:
-        _hf_pipeline = _create_pipeline()
-    return _hf_pipeline
-
-def infer_hf(prompt: str, **kwargs: Any) -> str:
-    """Génère du texte à partir du *prompt* avec le modèle Hugging Face.
-
-    ``kwargs`` permet de sur‑charger les paramètres du pipeline (par ex.
-    ``temperature`` ou ``max_new_tokens``) sans modifier le pipeline global.
-    """
+def infer_hf(
+    prompt: str,
+    language: Optional[str] = "fr",
+    metrics_summary: str = "",
+    history: Optional[list] = None,
+) -> str:
     if not isinstance(prompt, str) or not prompt.strip():
         raise HTTPException(status_code=400, detail="Le prompt ne peut pas être vide.")
 
-    pipeline_obj = get_hf_pipeline()
+    if not HF_TOKEN:
+        raise HTTPException(
+            status_code=503,
+            detail="HF_TOKEN manquant : ajoutez votre token Hugging Face dans .env",
+        )
+
+    system_prompt = (
+        "Tu es Nexa, l'assistant intelligent officiel de NexaERP Cloud. "
+        "Tu réponds de façon professionnelle et concise, dans la langue demandée : "
+        f"{language}. Utilise uniquement les données ERP fournies pour les chiffres ; "
+        "n'invente jamais de donnée."
+    )
+
+    messages = [{"role": "system", "content": system_prompt}]
+    for message in (history or [])[-12:]:
+        role = message.get("role")
+        content = message.get("content", "")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            messages.append({"role": role, "content": content[:4000]})
+
+    user_content = prompt
+    if metrics_summary:
+        user_content += f"\n\nDONNÉES ERP DISPONIBLES :\n{metrics_summary}"
+    messages.append({"role": "user", "content": user_content})
+
     try:
-        result = pipeline_obj(prompt, **kwargs)
-        # ``pipeline`` renvoie une liste de dicts, on récupère le texte généré.
-        generated = result[0].get("generated_text") if isinstance(result, list) else None
-        if isinstance(generated, str) and generated.strip():
-            return generated.strip()
-        raise HTTPException(status_code=502,
-                            detail="Le modèle Hugging Face n'a retourné aucun texte.")
-    except Exception as exc:
-        logger.error("Erreur d'inférence Hugging Face : %s", exc)
-        raise HTTPException(status_code=500,
-                            detail="Erreur d'inférence avec Hugging Face") from exc
+        response = httpx.post(
+            HF_API_URL,
+            headers={
+                "Authorization": f"Bearer {HF_TOKEN}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": HF_MODEL,
+                "messages": messages,
+                "temperature": 0.3,
+                "max_tokens": 500,
+            },
+            timeout=AI_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        content = (
+            payload.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+        )
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        raise HTTPException(status_code=502, detail="Le modèle HF n'a retourné aucun texte.")
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Le modèle HF met trop de temps à répondre.")
+    except httpx.HTTPStatusError as exc:
+        logger.error("Erreur HF API | HTTP=%s | %s", exc.response.status_code, exc.response.text[:500])
+        raise HTTPException(status_code=502, detail="Erreur du fournisseur IA Hugging Face.")
+    except httpx.RequestError as exc:
+        logger.error("Connexion HF impossible : %s", exc)
+        raise HTTPException(status_code=502, detail="Impossible de contacter Hugging Face.")

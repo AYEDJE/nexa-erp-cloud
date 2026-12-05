@@ -183,23 +183,17 @@ def _fallback_response(
 
     return {"answer": answer, "metrics_summary": metrics, "suggested_actions": actions}
 
-def _call_provider(
-    prompt: str,
-    language: Optional[str],
-    metrics: Dict[str, Any],
-    history: Optional[List[Dict[str, str]]] = None,
-) -> str:
-    """
-    En fonction de ``AI_PROVIDER`` :
-    - ``huggingface`` → appel à ``infer_hf`` (module Hugging Face)
-    - ``openai`` / ``gemini`` → appel legacy ``_call_openai``
-    """
+def _call_provider(prompt, language, metrics, history=None) -> str:
     if AI_PROVIDER == "huggingface":
-        # Utilisation du modèle Hugging Face (DeepSeek‑Flash)
-        return infer_hf(prompt)
-
-    # Sinon on garde le comportement OpenAI / Gemini existant.
+        from app.services.hf_service import infer_hf
+        return infer_hf(
+            prompt,
+            language=language,
+            metrics_summary=json.dumps(metrics, ensure_ascii=False, default=str),
+            history=history,
+        )
     return _call_openai(prompt, language, metrics, history)
+
 
 def _call_openai(
     prompt: str,
@@ -402,26 +396,17 @@ et précise les limites de ton accès.
         logger.exception("Réponse IA invalide ou impossible à interpréter.")
         raise HTTPException(status_code=502, detail="La réponse du fournisseur IA est invalide.") from exc
 
-def process_ai_query(
-    prompt: str,
-    db: Session,
-    tenant_id: str,
-    language: str = "fr",
-    history: Optional[List[Dict[str, str]]] = None,
-) -> Dict[str, Any]:
-    # Validation de la question.
+def process_ai_query(prompt: str, db: Session, tenant_id: str, language: str = "fr",
+                     history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
     if not isinstance(prompt, str) or not prompt.strip():
         raise HTTPException(status_code=400, detail="La question ne peut pas être vide.")
 
-    # Statistiques ERP.
     metrics = _build_metrics(db, tenant_id)
 
-    # Appel du fournisseur IA (OpenAI / Gemini ou Hugging Face)
-    answer = _call_provider(
-        prompt=prompt.strip(),
-        language=language,
-        metrics=metrics,
-        history=history,
-    )
+    try:
+        answer = _call_provider(prompt=prompt.strip(), language=language, metrics=metrics, history=history)
+    except Exception:
+        logger.exception("Fournisseur IA indisponible → réponse de secours ERP.")
+        return _fallback_response(metrics, language, prompt)
 
     return {"answer": answer, "metrics_summary": metrics, "suggested_actions": []}
