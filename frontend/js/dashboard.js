@@ -125,6 +125,33 @@ function chargerClients() {
   setKpi('kpi-clients-total', list.length);
 }
 
+function chargerIdentite() {
+  // Affiche le vrai nom de l'utilisateur connecté (connexion classique OU Google)
+  let user = null;
+  try { user = JSON.parse(sessionStorage.getItem('current_user') || localStorage.getItem('current_user') || 'null'); } catch (_) {}
+  const name = user?.full_name || user?.username || user?.email || 'Utilisateur';
+  const company = user?.company_name || '';
+
+setKpi('user-display-name', name);
+  const avatar = document.getElementById('user-avatar');
+  if (avatar) avatar.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=1a73e8&color=fff`;
+
+const title = document.getElementById('welcome-title');
+  if (title) title.textContent = company ? `Bienvenue dans ${company} 👋` : `Bienvenue ${name.split(' ')[0]} 👋`;
+  const sub = document.getElementById('welcome-sub');
+  if (sub) sub.textContent = 'Voici l\u2019activit\u00e9 de votre entreprise aujourd\u2019hui.';
+}
+
+async function chargerClientsApi() {
+  // Essaie le vrai backend, sinon retombe sur les données locales de démo
+  const data = await apiFetch('/clients/');
+  if (data && data.length) {
+    setKpi('kpi-clients-total', data.length);
+    return;
+  }
+  chargerClients(); // fallback localStorage / NexaTenant existant
+}
+
 async function chargerCollaborateurs() {
   let count = 0;
   if (window.NexaTenant) {
@@ -237,8 +264,8 @@ async function dessinerchartFactures() {
 async function init() {
   ensureInvoiceStatusKpis();
   afficherDate();
-  await Promise.all([chargerProduits(), chargerFactures()]);
-  chargerClients();
+  chargerIdentite();
+  await Promise.all([chargerProduits(), chargerFactures(), chargerClientsApi()]);
   await chargerCollaborateurs();
   await Promise.all([dessinerchartStock(), dessinerchartFactures()]);
 }

@@ -56,3 +56,35 @@
 [dir="rtl"] .data-table th:last-child, [dir="rtl"] .data-table td:last-child { text-align: center; }
 [dir="rtl"] .topbar-right { margin-right: auto; margin-left: 0; }
 [dir="rtl"] .close-btn { left: 18px; right: auto; }
+
+/* --- Bandeau d'accueil --- */
+.welcome-banner {
+  background: linear-gradient(135deg, #1a73e8, #1557b0);
+  border-radius: var(--radius);
+  padding: 22px 26px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  box-shadow: 0 6px 18px rgba(26, 115, 232, .25);
+}
+.welcome-banner h2 { font-size: 20px; font-weight: 800; margin: 0 0 4px; }
+.welcome-banner p { font-size: 13px; opacity: .85; margin: 0; }
+.welcome-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.welcome-actions .quick-nav-btn.primary { background: #fff; color: #1a73e8; }
+.welcome-actions .quick-nav-btn.primary:hover { background: #e8f0fe; }
+.welcome-actions .quick-nav-btn.secondary { background: rgba(255,255,255,.15); color: #fff; border-color: rgba(255,255,255,.35); }
+.welcome-actions .quick-nav-btn.secondary:hover { background: rgba(255,255,255,.28); }
+
+/* --- Topbar : empêche le débordement --- */
+.topbar { flex-wrap: nowrap; overflow: hidden; }
+.topbar-right { gap: 10px; white-space: nowrap; }
+@media (max-width: 900px) {
+  .topbar-right #current-date { display: none; }
+}
+@media (max-width: 700px) {
+  .topbar-right .user-info span { display: none; }
+  #btn-logout { padding: 6px 8px; }
+}
