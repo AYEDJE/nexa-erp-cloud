@@ -6,17 +6,17 @@ from app.core.database import Base
 class ClientORM(Base):
     __tablename__ = "clients"
 
-id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-tenant_id = Column(String, index=True, nullable=False)
-code = Column(String, nullable=False)          # CLI-001, CLI-002...
-name = Column(String, nullable=False)
-type = Column(String, default="B2B")           # "B2B" ou "B2C"
-tax_id = Column(String, nullable=True)         # Matricule fiscal
-email = Column(String, nullable=True)
-phone = Column(String, nullable=True)
-city = Column(String, nullable=True)
-address = Column(String, nullable=True)
-portal_active = Column(Boolean, default=False)
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)  # ← CETTE LIGNE est essentielle
+    tenant_id = Column(String, index=True, nullable=False)
+    code = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    type = Column(String, default="B2B")
+    tax_id = Column(String, nullable=True)
+    email = Column(String, nullable=True)
+    phone = Column(String, nullable=True)
+    city = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    portal_active = Column(Boolean, default=False)
 
 # --- Schémas Pydantic ---
 class ClientBase(BaseModel):
@@ -47,5 +47,5 @@ class ClientResponse(ClientBase):
     id: int
     tenant_id: str
 
-class Config:
+    class Config:
         from_attributes = True
