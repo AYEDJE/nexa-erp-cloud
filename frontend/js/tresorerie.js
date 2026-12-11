@@ -24,7 +24,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return value;
     }
     function money(value) {
-        return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(value || 0) + " F";
+        return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(value || 0) + " FCFA";
     }
     function escapeHtml(value) {
         return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));

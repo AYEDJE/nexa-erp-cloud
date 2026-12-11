@@ -8,7 +8,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const tr = (k, p) => (window.i18n ? window.i18n.t(k, p) : k);
-    const money = (n) => (window.i18n ? window.i18n.fmtMoney(n) : Number(n || 0).toFixed(2) + " €");
+    const money = (n) => (window.i18n ? window.i18n.fmtMoney(n) : Number(n || 0).toFixed(2) + " FCFA");
 
     const tableBody = document.getElementById("invoices-table-body");
     const modal = document.getElementById("invoice-modal");
@@ -47,10 +47,6 @@ document.addEventListener("DOMContentLoaded", () => {
         email: "issuer-email",
         issuing_place: "issuer-place"
     };
-
-    /* =========================================================================
-       GESTION DES DONNÉES PAR ENTREPRISE (MULTI-TENANT)
-       ========================================================================= */
 
     function getTenantInvoices() {
         if (window.NexaTenant) {
@@ -106,10 +102,6 @@ document.addEventListener("DOMContentLoaded", () => {
         return issuer;
     }
 
-    /* =========================================================================
-       AUTO-COMPLÉTION DYNAMIQUE (CLIENTS & PRODUITS DU TENANT)
-       ========================================================================= */
-
     function populateDatalists() {
         // 1. Datalist Clients
         const clientDatalist = document.getElementById("clients-datalist");
@@ -149,7 +141,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const tenantProducts = window.NexaTenant ? window.NexaTenant.getData("products", []) : [];
         if (productDatalist) {
             productDatalist.innerHTML = tenantProducts.map(p => 
-                `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} | ${p.price || 0} € (Stock: ${p.stock ?? 0})</option>`
+                `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} | ${p.price || 0} FCFA (Stock: ${p.stock ?? 0})</option>`
             ).join("");
         }
 
@@ -202,10 +194,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         return false;
     }
-
-    /* =========================================================================
-       CHARGEMENT ET AFFICHAGE DES FACTURES
-       ========================================================================= */
 
     async function fetchInvoices() {
         if (isDemo) {
@@ -308,10 +296,6 @@ document.addEventListener("DOMContentLoaded", () => {
             btn.addEventListener("click", () => handleDownloadWord(btn.dataset.id, btn.dataset.number));
         });
     }
-
-    /* =========================================================================
-       GÉNÉRATION ET TÉLÉCHARGEMENT PDF & WORD
-       ========================================================================= */
 
     function convertirNombreEnLettres(montant) {
         const unites = ["", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize", "dix-sept", "dix-huit", "dix-neuf"];
@@ -699,10 +683,6 @@ document.addEventListener("DOMContentLoaded", () => {
         window.URL.revokeObjectURL(downloadUrl);
     }
 
-    /* =========================================================================
-       CRÉATION D'UNE NOUVELLE FACTURE OU DEVIS
-       ========================================================================= */
-
     if (openModalBtn) {
         openModalBtn.addEventListener("click", () => {
             invoiceForm.reset();
@@ -859,10 +839,6 @@ document.addEventListener("DOMContentLoaded", () => {
             if (submitBtn) submitBtn.disabled = false;
         }
     });
-
-    /* =========================================================================
-       MODAL DE PAIEMENT
-       ========================================================================= */
 
     function canPay(inv) {
         const statusValue = String(inv.status || "").toLowerCase();

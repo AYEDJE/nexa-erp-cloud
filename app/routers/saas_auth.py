@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 from google.oauth2 import id_token as google_id_token
 from google.auth.transport import requests as google_requests
 
-from app.core.config import GOOGLE_CLIENT_ID
+from app.core.config import (
+    FRONTEND_URL,
+    GOOGLE_CLIENT_ID,
+    RESET_TOKEN_EXPIRE_MINUTES,
+)
 from app.core.database import CentralSessionLocal, get_central_db
 from app.core.security import (
     compute_device_fingerprint,
@@ -21,8 +25,10 @@ from app.core.security import (
     get_password_hash,
     normalize_email,
     parse_user_agent,
+    password_reset_fingerprint,
     verify_password,
 )
+
 from app.core.tenant_db import get_tenant_sessionmaker, normalize_tenant_id
 from app.models.rbac import RoleORM
 from app.models.tenant_registry import CompanyRegistryORM, TenantUserRegistryORM
@@ -316,14 +322,30 @@ def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_
         return generic
 
     tenant_id = mappings[0].tenant_id
-    token = create_password_reset_token({"sub": email, "tenant_id": tenant_id})
-    base = os.getenv("FRONTEND_URL", "http://127.0.0.1:5500/frontend").rstrip("/")
+
+    # On scelle l'empreinte du mot de passe courant dans le jeton : dès que le
+    # mot de passe change, le jeton ne peut plus être réutilisé (usage unique).
+    tenant_db = get_tenant_sessionmaker(tenant_id)()
+    try:
+        user = tenant_db.query(UserORM).filter_by(email=email, tenant_id=tenant_id).first()
+    finally:
+        tenant_db.close()
+
+    if not user or not user.is_active:
+        return generic
+
+    token = create_password_reset_token({
+        "sub": email,
+        "tenant_id": tenant_id,
+        "pwf": password_reset_fingerprint(user.hashed_password),
+    })
+    base = FRONTEND_URL
     link = f"{base}/reset-password.html?token={token}"
 
     mail_status, detail = send_email(
         email,
         "NexaERP — Réinitialisation de votre mot de passe",
-        f"Bonjour,\n\nCliquez sur ce lien pour choisir un nouveau mot de passe (valable 30 minutes) :\n{link}\n\n"
+        f"Bonjour,\n\nCliquez sur ce lien pour choisir un nouveau mot de passe (valable {RESET_TOKEN_EXPIRE_MINUTES} minutes) :\n{link}\n\n"
         "Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.",
     )
     print(f"[forgot-password] email={email} tenant={tenant_id} statut={mail_status} ({detail})")
@@ -338,6 +360,7 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
 
     email = normalize_email(payload["sub"])
     tenant_id = payload["tenant_id"]
+    token_fingerprint = payload.get("pwf")
 
     company = central.query(CompanyRegistryORM).filter_by(tenant_id=tenant_id).first()
     if not company:
@@ -349,6 +372,14 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
         if not user:
             raise HTTPException(status_code=400, detail="Lien invalide.")
 
+        # Usage unique : le lien n'est valable que si le mot de passe n'a pas
+        # encore changé depuis son émission.
+        if token_fingerprint and token_fingerprint != password_reset_fingerprint(user.hashed_password):
+            raise HTTPException(
+                status_code=400,
+                detail="Ce lien a déjà été utilisé. Demandez-en un nouveau.",
+            )
+
         user.hashed_password = get_password_hash(body.new_password)
         user.failed_login_attempts = 0
         user.locked_until = None
@@ -358,6 +389,9 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
         )
         tenant_db.commit()
         return {"message": "Mot de passe modifié avec succès."}
+    except HTTPException:
+        tenant_db.rollback()
+        raise
     except Exception:
         tenant_db.rollback()
         raise

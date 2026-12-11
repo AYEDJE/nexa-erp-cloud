@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import secrets
@@ -14,6 +15,7 @@ from app.core.config import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     ALGORITHM,
     REFRESH_TOKEN_EXPIRE_DAYS,
+    RESET_TOKEN_EXPIRE_MINUTES,
     SECRET_KEY,
     TEMP_TOKEN_EXPIRE_MINUTES,
 )
@@ -39,10 +41,27 @@ def get_password_hash(password: str) -> str:
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode("utf-8")[:72], salt).decode("utf-8")
 
+
+def password_reset_fingerprint(hashed_password: str) -> str:
+    """Empreinte non réversible du hash du mot de passe courant.
+
+    Scellée dans le jeton de réinitialisation : dès que le mot de passe change
+    (donc après le premier usage du lien), l'empreinte ne correspond plus et le
+    jeton devient automatiquement inutilisable (usage unique).
+    """
+    raw = f"{SECRET_KEY}:{hashed_password or ''}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:32]
+
+
 def create_password_reset_token(data: dict) -> str:
+    """Jeton JWT de réinitialisation : expirant et à usage unique."""
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
-    to_encode.update({"exp": expire, "token_type": "reset_password"})
+    expire = datetime.now(timezone.utc) + timedelta(minutes=RESET_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({
+        "exp": expire,
+        "token_type": "reset_password",
+        "jti": str(uuid.uuid4()),
+    })
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -182,7 +201,6 @@ def parse_user_agent(ua_string: Optional[str]) -> Dict[str, str]:
 def compute_device_fingerprint(ip: str, user_agent: str) -> str:
     """Calcule une empreinte de sécurité stable pour identifier l'appareil"""
     raw = f"{ip[:7]}_{user_agent[:40]}"
-    import hashlib
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -193,9 +211,3 @@ def get_current_tenant_id(x_tenant_id: str = Header(default=..., alias="X-Tenant
             detail="Le header X-Tenant-ID est obligatoire pour cette action."
         )
     return x_tenant_id
-
-def create_password_reset_token(data: dict) -> str:
-    to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
-    to_encode.update({"exp": expire, "token_type": "reset_password"})
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
