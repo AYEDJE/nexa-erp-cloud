@@ -85,7 +85,12 @@ def bootstrap_super_admin(
     import os
 
     expected = os.getenv("NEXA_SETUP_KEY")
-    if expected and x_setup_key != expected:
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="NEXA_SETUP_KEY doit être configurée sur le serveur avant le bootstrap.",
+        )
+    if x_setup_key != expected:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Clé de mise en service invalide.")
     if central.query(SaasSuperAdminORM).count():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Un super administrateur existe déjà.")

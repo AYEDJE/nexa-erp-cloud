@@ -1,6 +1,7 @@
+from datetime import datetime, timedelta
 import os
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -11,6 +12,8 @@ from google.auth.transport import requests as google_requests
 from app.core.config import (
     FRONTEND_URL,
     GOOGLE_CLIENT_ID,
+    LOCKOUT_DURATION_MINUTES,
+    MAX_FAILED_LOGIN_ATTEMPTS,
     RESET_TOKEN_EXPIRE_MINUTES,
 )
 from app.core.database import CentralSessionLocal, get_central_db
@@ -173,9 +176,22 @@ def login_for_access_token(
             .filter(UserORM.email == email, UserORM.tenant_id == tenant_id)
             .first()
         )
+        if user and user.locked_until and user.locked_until > datetime.utcnow():
+            remaining = int((user.locked_until - datetime.utcnow()).total_seconds() / 60) + 1
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Compte temporairement verrouillé suite à plusieurs échecs. "
+                    f"Réessayez dans {remaining} minute(s)."
+                ),
+            )
         if not user or not verify_password(form_data.password, user.hashed_password):
             if user:
                 from app.services.access_trace import record_connection
+
+                user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+                if user.failed_login_attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
+                    user.locked_until = datetime.utcnow() + timedelta(minutes=LOCKOUT_DURATION_MINUTES)
 
                 record_connection(
                     tenant_db,
@@ -358,9 +374,12 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
     if payload.get("token_type") != "reset_password":
         raise HTTPException(status_code=400, detail="Lien invalide ou expiré.")
 
-    email = normalize_email(payload["sub"])
-    tenant_id = payload["tenant_id"]
+    sub = payload.get("sub")
+    tenant_id = payload.get("tenant_id")
     token_fingerprint = payload.get("pwf")
+    if not sub or not tenant_id:
+        raise HTTPException(status_code=400, detail="Lien invalide ou incomplet.")
+    email = normalize_email(str(sub))
 
     company = central.query(CompanyRegistryORM).filter_by(tenant_id=tenant_id).first()
     if not company:
@@ -374,7 +393,7 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
 
         # Usage unique : le lien n'est valable que si le mot de passe n'a pas
         # encore changé depuis son émission.
-        if token_fingerprint and token_fingerprint != password_reset_fingerprint(user.hashed_password):
+        if not token_fingerprint or token_fingerprint != password_reset_fingerprint(user.hashed_password):
             raise HTTPException(
                 status_code=400,
                 detail="Ce lien a déjà été utilisé. Demandez-en un nouveau.",
@@ -458,6 +477,20 @@ def google_login(
                 detail="Compte utilisateur introuvable ou inactif.",
             )
 
+        from app.core.rbac import canonical_user_type
+
+        user_type = canonical_user_type(user.user_type)
+        if user.is_two_factor_enabled:
+            temp_token = create_temp_2fa_token(
+                {"sub": user.email, "tenant_id": tenant_id, "user_id": user.id, "user_type": user_type}
+            )
+            return {
+                "requires_2fa": True,
+                "temp_token": temp_token,
+                "token_type": "bearer",
+                **_workspace_payload(company, user_type),
+            }
+
         client_ip = get_client_ip(request)
         user_agent = request.headers.get("User-Agent", "")
         ua = parse_user_agent(user_agent)
@@ -467,6 +500,8 @@ def google_login(
             .filter_by(user_id=user.id, device_identifier=device_fp)
             .first()
         )
+        if device and device.status == "blocked":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cet appareil est bloqué.")
         if not device:
             tenant_db.add(
                 UserDeviceORM(
@@ -486,9 +521,6 @@ def google_login(
 
         user.failed_login_attempts = 0
         user.locked_until = None
-        from app.core.rbac import canonical_user_type
-
-        user_type = canonical_user_type(user.user_type)
         refresh_token, jti, refresh_exp = create_refresh_token(
             {"sub": user.email, "tenant_id": tenant_id, "user_type": user_type, "user_id": user.id}
         )

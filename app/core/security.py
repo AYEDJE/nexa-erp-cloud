@@ -202,12 +202,3 @@ def compute_device_fingerprint(ip: str, user_agent: str) -> str:
     """Calcule une empreinte de sécurité stable pour identifier l'appareil"""
     raw = f"{ip[:7]}_{user_agent[:40]}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-
-
-def get_current_tenant_id(x_tenant_id: str = Header(default=..., alias="X-Tenant-ID")) -> str:
-    if not x_tenant_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Le header X-Tenant-ID est obligatoire pour cette action."
-        )
-    return x_tenant_id

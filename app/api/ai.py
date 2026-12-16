@@ -23,7 +23,8 @@ def query_ai_assistant(
         prompt=request.prompt,
         db=db,
         tenant_id=tenant_id,
-        language=request.language or "fr"
+        language=request.language or "fr",
+        history=[msg.model_dump() for msg in request.history],
     )
 
     return AIQueryResponse(

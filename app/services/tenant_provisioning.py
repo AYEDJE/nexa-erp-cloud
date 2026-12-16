@@ -1,12 +1,18 @@
 import secrets
 from datetime import datetime
 
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import Base, CentralSessionLocal
-from app.core.tenant_db import BASE_DATABASE_URL, get_tenant_database_url, normalize_tenant_id, tenant_database_name
+from app.core.tenant_db import (
+    ensure_postgres_tenant_schema,
+    get_shared_postgres_engine,
+    get_tenant_database_url,
+    is_sqlite_backend,
+    normalize_tenant_id,
+    tenant_database_name,
+)
 from app.models.company import CompanyORM
 from app.models.tenant_registry import CompanyRegistryORM
 from app.services.saas_platform_service import open_subscription, record_audit
@@ -15,10 +21,13 @@ from app.services.seed_rbac import seed_tenant_rbac
 
 def _import_erp_models() -> None:
     import app.models.audit  # noqa: F401
+    import app.models.client  # noqa: F401
     import app.models.company  # noqa: F401
     import app.models.invoice  # noqa: F401
+    import app.models.meeting  # noqa: F401
     import app.models.product  # noqa: F401
     import app.models.rbac  # noqa: F401
+    import app.models.room  # noqa: F401
     import app.models.security  # noqa: F401
     import app.models.user  # noqa: F401
     import app.models.warehouse  # noqa: F401
@@ -58,12 +67,21 @@ def initialize_tenant_base_data(
     finally:
         central.close()
 
-    tenant_url = get_tenant_database_url(normalized)
-    options = {"connect_args": {"check_same_thread": False}} if tenant_url.startswith("sqlite") else {"pool_pre_ping": True}
-    tenant_engine = create_engine(tenant_url, **options)
-    try:
+    sqlite_mode = is_sqlite_backend()
+    if sqlite_mode:
+        tenant_url = get_tenant_database_url(normalized)
+        tenant_engine = create_engine(tenant_url, connect_args={"check_same_thread": False})
         Base.metadata.create_all(bind=tenant_engine)
-        db = sessionmaker(autocommit=False, autoflush=False, bind=tenant_engine)()
+        session_factory = sessionmaker(autocommit=False, autoflush=False, bind=tenant_engine)
+    else:
+        schema_name = ensure_postgres_tenant_schema(normalized)
+        tenant_engine = get_shared_postgres_engine().execution_options(
+            schema_translate_map={None: schema_name}
+        )
+        session_factory = sessionmaker(autocommit=False, autoflush=False, bind=tenant_engine)
+
+    try:
+        db = session_factory()
         try:
             seed_tenant_rbac(db, normalized)
             profile = db.query(CompanyORM).filter_by(tenant_id=normalized).first()
@@ -81,7 +99,8 @@ def initialize_tenant_base_data(
         finally:
             db.close()
     finally:
-        tenant_engine.dispose()
+        if sqlite_mode:
+            tenant_engine.dispose()
 
 
 def provision_new_tenant(
@@ -92,7 +111,7 @@ def provision_new_tenant(
     tax_id: str = None,
     activity: str = None,
 ) -> dict:
-    """Crée une base métier isolée, son abonnement et les données de départ."""
+    """Crée un espace métier isolé (fichier SQLite local ou schéma PostgreSQL), son abonnement et ses données."""
     normalized = normalize_tenant_id(tenant_id)
     database_name = tenant_database_name(normalized)
     created = False
@@ -125,17 +144,6 @@ def provision_new_tenant(
             )
             central.add(record)
             central.commit()
-
-        if not BASE_DATABASE_URL.startswith("sqlite"):
-            admin_url = make_url(BASE_DATABASE_URL).set(database="postgres")
-            admin_engine = create_engine(str(admin_url), isolation_level="AUTOCOMMIT", pool_pre_ping=True)
-            try:
-                with admin_engine.connect() as conn:
-                    exists = conn.execute(text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": database_name}).scalar()
-                    if not exists:
-                        conn.execute(text(f'CREATE DATABASE "{database_name}"'))
-            finally:
-                admin_engine.dispose()
 
         initialize_tenant_base_data(normalized, record.company_name, legal_form, tax_id, activity)
         open_subscription(central, normalized, plan)

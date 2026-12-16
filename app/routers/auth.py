@@ -477,10 +477,7 @@ def read_current_session(current_user: dict = Depends(get_current_user), db: Ses
 # --- 5b. RENOUVELLEMENT DE JETON ET DÉCONNEXION ---
 
 @router.post("/refresh", response_model=Token)
-def refresh_access_token(
-    body: RefreshTokenRequest,
-    db: Session = Depends(get_db),
-):
+def refresh_access_token(body: RefreshTokenRequest):
     payload = decode_jwt_token(body.refresh_token)
 
     if payload.get("token_type") != "refresh":

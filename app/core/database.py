@@ -8,13 +8,20 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.core.config import ALGORITHM, SECRET_KEY
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./erp.db")
+def normalize_database_url(url: str) -> str:
+    value = (url or "").strip()
+    if value.startswith("postgres://"):
+        return "postgresql://" + value[len("postgres://"):]
+    return value
+
+
+DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL", "sqlite:///./erp.db"))
 _engine_options = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {"pool_pre_ping": True}
 engine = create_engine(DATABASE_URL, **_engine_options)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
-CENTRAL_DATABASE_URL = os.getenv("CENTRAL_DATABASE_URL", "sqlite:///./nexa_central.db")
+CENTRAL_DATABASE_URL = normalize_database_url(os.getenv("CENTRAL_DATABASE_URL", "sqlite:///./nexa_central.db"))
 _central_options = {"connect_args": {"check_same_thread": False}} if CENTRAL_DATABASE_URL.startswith("sqlite") else {"pool_pre_ping": True}
 central_engine = create_engine(CENTRAL_DATABASE_URL, **_central_options)
 CentralSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=central_engine)
