@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/dashboard.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="js/config.js"></script>
     <script src="js/i18n.js"></script>
     <!-- Script officiel de Google (OBLIGATOIRE pour le bouton) -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -20,7 +21,7 @@
         <form id="login-form"> 
             <div class="form-group">
                 <label for="email">Email professionnel</label>
-                <input type="email" id="email" name="email" placeholder="ayedjeblessing83@gmail.com" required>
+                <input type="email" id="email" name="email" placeholder="nom@entreprise.com" required>
             </div>
             <div class="form-group">
                 <label for="password">Mot de passe</label>
@@ -69,6 +70,11 @@ function handleGoogleResponse(response) {
         if (!res.ok) {
           errorMsg.textContent = data.detail || "Connexion Google impossible.";
           errorMsg.style.display = "block";
+          return;
+        }
+        if (data.requires_2fa) {
+          writeSession("temp_token", data.temp_token);
+          window.location.href = "2fa.html";
           return;
         }
         saveTokens(data.access_token, data.refresh_token);

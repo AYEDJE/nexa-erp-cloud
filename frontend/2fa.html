@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexa-ERP-Cloud — Vérification 2FA</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/dashboard.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="js/config.js"></script>
+    <script src="js/i18n.js"></script>
+</head>
+<body class="login-page">
+    <div class="login-box">
+        <div class="login-logo">
+            <h1>Nexa-ERP-Cloud</h1>
+            <p>Authentification à deux facteurs (2FA)</p>
+        </div>
+
+        <form id="twofa-form">
+            <div class="form-group">
+                <label for="twofa-code">Code d'authentification (ou code de secours)</label>
+                <input
+                    type="text"
+                    id="twofa-code"
+                    name="code"
+                    placeholder="123456 ou ABCD-1234"
+                    autocomplete="one-time-code"
+                    required
+                    autofocus
+                >
+            </div>
+
+            <div id="twofa-error" style="display:none; padding:10px 14px; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; color:#b91c1c; font-size:13px; font-weight:500; margin-bottom:14px; text-align:left;"></div>
+
+            <button type="submit" class="btn-login">
+                <i class="fa-solid fa-shield-halved"></i> Vérifier et se connecter
+            </button>
+        </form>
+
+        <div style="text-align:center; margin-top:18px; font-size:13px;">
+            <a href="index.html" style="color:#1a73e8; font-weight:600;">&larr; Retour à la connexion</a>
+        </div>
+    </div>
+
+    <script src="js/2fa.js"></script>
+</body>
+</html>
