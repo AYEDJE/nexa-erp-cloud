@@ -1,11 +1,9 @@
 (function () {
   ['access_token', 'refresh_token', 'current_user', 'demo_user'].forEach((key) => localStorage.removeItem(key));
 
-  const token        = sessionStorage.getItem('access_token');
-  const refreshToken = sessionStorage.getItem('refresh_token');
-  const API          = 'http://127.0.0.1:8000';
+  const API = window.API || 'http://127.0.0.1:8000';
 
-  if (!token) {
+  if (!sessionStorage.getItem('access_token')) {
     window.location.href = 'index.html';
     return;
   }
@@ -30,6 +28,7 @@
   }
 
   async function rafraichirToken() {
+    const refreshToken = sessionStorage.getItem('refresh_token');
     if (!refreshToken) return false;
     try {
       const res = await fetch(`${API}/auth/refresh`, {
@@ -39,8 +38,9 @@
       });
       if (!res.ok) return false;
       const data = await res.json();
-      sessionStorage.setItem('access_token', data.access_token);
-      return true;
+      if (data.access_token) sessionStorage.setItem('access_token', data.access_token);
+      if (data.refresh_token) sessionStorage.setItem('refresh_token', data.refresh_token);
+      return Boolean(data.access_token);
     } catch (e) {
       return false;
     }
@@ -66,15 +66,21 @@
       fermerSession(`Session fermée après ${idleMinutes} minutes d'inactivité. Reconnectez-vous.`);
       return;
     }
-    if (tokenEstExpire(token)) {
+    let currentToken = sessionStorage.getItem('access_token');
+    if (!currentToken) {
+      fermerSession('Session expirée. Reconnectez-vous.');
+      return;
+    }
+    if (tokenEstExpire(currentToken)) {
       const ok = await rafraichirToken();
       if (!ok) {
         fermerSession('Session expirée. Reconnectez-vous.');
         return;
       }
+      currentToken = sessionStorage.getItem('access_token');
     }
     try {
-      const res = await fetch(`${API}/auth/session`, { headers: { Authorization: `Bearer ${sessionStorage.getItem('access_token') || token}` } });
+      const res = await fetch(`${API}/auth/session`, { headers: { Authorization: `Bearer ${currentToken}` } });
       if (res.status === 401) {
         const data = await res.json().catch(() => ({}));
         fermerSession(typeof data.detail === 'string' ? data.detail : 'Cette session a été fermée.');

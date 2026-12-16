@@ -25,117 +25,35 @@ window.API = window.API || (
 window.NexaTenant = {
   REGISTRY_KEY: 'nexa_registered_users',
 
-  // Comptes initiaux pré-configurés pour la démonstration
-  getDefaultSeedUsers() {
-    return [
-      {
-        id: 1,
-        tenant_id: 'entreprise_demo',
-        company_name: 'Nexa ERP Démo',
-        username: 'Admin Principal',
-        email: 'ayedjeblessing83@gmail.com',
-        password: 'admin',
-        user_type: 'admin',
-        is_active: true
-      },
-      {
-        id: 2,
-        tenant_id: 'entreprise_a',
-        company_name: 'Société Alpha SARL',
-        username: 'Direction Alpha',
-        email: 'direction@alpha.com',
-        password: 'password123',
-        user_type: 'admin',
-        is_active: true
-      },
-      {
-        id: 3,
-        tenant_id: 'entreprise_b',
-        company_name: 'Groupe Beta SA',
-        username: 'Direction Beta',
-        email: 'contact@beta.com',
-        password: 'password123',
-        user_type: 'admin',
-        is_active: true
-      }
-    ];
-  },
-
-  // Récupère la liste de tous les comptes enregistrés
   getRegisteredUsers() {
     try {
       const stored = localStorage.getItem(this.REGISTRY_KEY);
       if (stored) return JSON.parse(stored);
     } catch (e) {}
-    const seeds = this.getDefaultSeedUsers();
-    localStorage.setItem(this.REGISTRY_KEY, JSON.stringify(seeds));
-    return seeds;
+    return [];
   },
 
-  // Enregistre un nouvel utilisateur / entreprise dans le registre
   registerUser(userData) {
     const users = this.getRegisteredUsers();
-    const existingIndex = users.findIndex(u => u.email.toLowerCase() === userData.email.toLowerCase());
+    const clean = {
+      id: userData.id || Date.now(),
+      tenant_id: userData.tenant_id,
+      company_name: userData.company_name || userData.tenant_id,
+      username: userData.username || (userData.email ? userData.email.split('@')[0] : 'Utilisateur'),
+      email: userData.email,
+      user_type: userData.user_type || 'admin',
+      is_active: userData.is_active !== false,
+      created_at: new Date().toISOString()
+    };
+    const existingIndex = users.findIndex(u => u.email && clean.email && u.email.toLowerCase() === clean.email.toLowerCase());
     if (existingIndex >= 0) {
-      users[existingIndex] = { ...users[existingIndex], ...userData };
+      users[existingIndex] = { ...users[existingIndex], ...clean };
     } else {
-      users.push({
-        id: userData.id || Date.now(),
-        tenant_id: userData.tenant_id,
-        company_name: userData.company_name || userData.tenant_id,
-        username: userData.username || userData.email.split('@')[0],
-        email: userData.email,
-        password: userData.password,
-        user_type: userData.user_type || 'admin',
-        is_active: true,
-        created_at: new Date().toISOString()
-      });
+      users.push(clean);
     }
     localStorage.setItem(this.REGISTRY_KEY, JSON.stringify(users));
   },
 
-  // Recherche un compte par email ou nom d'utilisateur
-  findUser(emailOrUsername) {
-    if (!emailOrUsername) return null;
-    const term = emailOrUsername.trim().toLowerCase();
-    const users = this.getRegisteredUsers();
-    return users.find(u => 
-      (u.email && u.email.toLowerCase() === term) ||
-      (u.username && u.username.toLowerCase() === term)
-    ) || null;
-  },
-
-  // Vérification stricte des identifiants (Mode Vérification)
-  verifyCredentials(emailOrUsername, password) {
-    const user = this.findUser(emailOrUsername);
-    if (!user) {
-      return {
-        success: false,
-        reason: 'not_found',
-        message: "❌ Cet utilisateur n'est pas inscrit. Veuillez créer un espace entreprise d'abord."
-      };
-    }
-    if (user.password && user.password !== password) {
-      return {
-        success: false,
-        reason: 'bad_password',
-        message: "❌ Mot de passe incorrect pour cet utilisateur."
-      };
-    }
-    if (!user.is_active) {
-      return {
-        success: false,
-        reason: 'inactive',
-        message: "❌ Ce compte utilisateur a été désactivé par l'administrateur."
-      };
-    }
-    return {
-      success: true,
-      user: user
-    };
-  },
-
-  // Récupère l'utilisateur actuellement connecté
   getCurrentUser() {
     try {
       return JSON.parse(readSession('current_user') || '{}');
@@ -144,7 +62,6 @@ window.NexaTenant = {
     }
   },
 
-  // Détermine le Tenant ID actif
   getTenantId() {
     const token = readSession('access_token');
     if (token && token.includes('.')) {
@@ -165,47 +82,29 @@ window.NexaTenant = {
     return 'entreprise_demo';
   },
 
-  // Clé préfixée par entreprise : nexa_{tenant_id}_{resource}
   getStorageKey(resource) {
     const tenant = this.getTenantId();
     return `nexa_${tenant}_${resource}`;
   },
 
-  // Lecture de données isolées par entreprise
   getData(resource, fallback = []) {
     const key = this.getStorageKey(resource);
     const stored = localStorage.getItem(key);
     if (stored !== null) {
       try { return JSON.parse(stored); } catch (e) { return fallback; }
     }
-    // Si la ressource n'a jamais été initialisée pour ce tenant, on l'initialise
     this.setData(resource, fallback);
     return fallback;
   },
 
-  // Écriture de données isolées par entreprise
   setData(resource, data) {
     const key = this.getStorageKey(resource);
     localStorage.setItem(key, JSON.stringify(data));
-  },
-
-  // Génération d'un token JWT valide pour le mode local
-  createMockJWT(user) {
-    const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
-    const payload = btoa(JSON.stringify({
-      sub: user.email,
-      tenant_id: user.tenant_id,
-      user_type: user.user_type || 'admin',
-      username: user.username || user.company_name,
-      exp: Math.floor(Date.now() / 1000) + 86400
-    }));
-    const sig = btoa(user.tenant_id + '_' + Date.now());
-    return `${header}.${payload}.${sig}`;
   }
 };
 
-// Initialiser le registre si nécessaire dès le chargement
-window.NexaTenant.getRegisteredUsers();
+// Nettoie d'éventuelles anciennes données de démo avec mots de passe
+localStorage.removeItem('nexa_registered_users');
 
 function getToken() {
   return readSession('access_token');
@@ -352,7 +251,7 @@ if (loginForm) {
 
       if (errorMsg) {
         errorMsg.textContent =
-          'Impossible de contacter le serveur. Vérifiez que FastAPI fonctionne sur http://127.0.0.1:8000.';
+          `Impossible de contacter le serveur API (${window.API}). Vérifiez votre connexion ou l'état du backend.`;
         errorMsg.style.display = 'block';
       }
     }
