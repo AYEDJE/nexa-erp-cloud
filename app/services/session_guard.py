@@ -123,3 +123,105 @@ def assert_active_session(payload: dict) -> None:
         raise
     finally:
         db.close()
+
+# --- PROTECTION ANTI-FORCE BRUTE : 5 tentatives / 5 minutes (Point 8) ---
+MAX_FAILED_ATTEMPTS = 5
+BLOCK_DURATION_MINUTES = 5
+
+
+def assert_ip_not_blocked(db: Session, ip_address: str) -> None:
+    """Lève une HTTP 429 avec compte à rebours si l'IP est temporairement bloquée."""
+    from app.models.security import LoginAttemptORM
+
+    now = datetime.utcnow()
+    record = db.query(LoginAttemptORM).filter(
+        LoginAttemptORM.ip_address == ip_address,
+        LoginAttemptORM.email.is_(None),
+    ).first()
+    if not record or not record.blocked_until:
+        return
+
+    blocked_until = _naive(record.blocked_until)
+    if blocked_until and blocked_until > now:
+        remaining = int((blocked_until - now).total_seconds())
+        mins, secs = divmod(max(1, remaining), 60)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "message": f"Trop de tentatives échouées. Adresse IP bloquée pendant {mins}m {secs:02d}s.",
+                "retry_after_seconds": remaining,
+                "blocked_until": blocked_until.isoformat() + "Z",
+            },
+            headers={"Retry-After": str(remaining)},
+        )
+
+    # Le blocage a expiré : levée automatique et réinitialisation
+    record.blocked_until = None
+    record.failed_count = 0
+    record.first_failed_at = None
+    db.commit()
+
+
+def record_failed_login(db: Session, *, tenant_id: Optional[str], ip_address: str, email: Optional[str]) -> Optional[int]:
+    """Incrémente le compteur d'échecs IP. Bloque 5 min au 5e échec.
+
+    Retourne le nombre de secondes de blocage si déclenché, sinon None.
+    """
+    from app.models.security import LoginAttemptORM
+
+    now = datetime.utcnow()
+    record = db.query(LoginAttemptORM).filter(
+        LoginAttemptORM.ip_address == ip_address,
+        LoginAttemptORM.email.is_(None),
+    ).first()
+
+    if not record:
+        record = LoginAttemptORM(
+            ip_address=ip_address,
+            email=None,
+            failed_count=1,
+            first_failed_at=now,
+            last_attempt_at=now,
+        )
+        db.add(record)
+    else:
+        # Réinitialise la fenêtre si le dernier échec date de plus de 5 minutes
+        first = _naive(record.first_failed_at)
+        if first and (now - first).total_seconds() > BLOCK_DURATION_MINUTES * 60:
+            record.failed_count = 1
+            record.first_failed_at = now
+        else:
+            record.failed_count += 1
+        record.last_attempt_at = now
+
+    blocked_seconds = None
+    if record.failed_count >= MAX_FAILED_ATTEMPTS:
+        record.blocked_until = now + timedelta(minutes=BLOCK_DURATION_MINUTES)
+        blocked_seconds = BLOCK_DURATION_MINUTES * 60
+        db.add(SecurityAlertORM(
+            tenant_id=tenant_id or "global",
+            user_id=None,
+            alert_type="brute_force",
+            severity="high",
+            ip_address=ip_address,
+            details=f"IP bloquée {BLOCK_DURATION_MINUTES} min après {MAX_FAILED_ATTEMPTS} tentatives échouées (cible: {email or 'inconnue'}).",
+        ))
+
+    db.commit()
+    return blocked_seconds
+
+
+def reset_failed_logins(db: Session, ip_address: str) -> None:
+    """Remet à zéro le compteur IP après une connexion réussie."""
+    from app.models.security import LoginAttemptORM
+
+    record = db.query(LoginAttemptORM).filter(
+        LoginAttemptORM.ip_address == ip_address,
+        LoginAttemptORM.email.is_(None),
+    ).first()
+    if record:
+        record.failed_count = 0
+        record.first_failed_at = None
+        record.blocked_until = None
+        record.last_attempt_at = datetime.utcnow()
+        db.commit()

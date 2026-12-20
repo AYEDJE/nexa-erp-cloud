@@ -67,6 +67,32 @@ class SecurityAlertORM(Base):
     is_resolved = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+class LoginAttemptORM(Base):
+    """
+    Suivi côté serveur des tentatives de connexion et blocages temporaires IP (Point 8).
+    """
+    __tablename__ = "login_attempts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ip_address = Column(String, index=True, nullable=False)
+    email = Column(String, index=True, nullable=True)
+    failed_count = Column(Integer, default=0, nullable=False)
+    first_failed_at = Column(DateTime, nullable=True)
+    blocked_until = Column(DateTime, nullable=True)
+    last_attempt_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PasswordHistoryORM(Base):
+    """
+    Historique des anciens hash Argon2id/bcrypt pour empêcher la réutilisation (Point 6).
+    """
+    __tablename__ = "password_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(String, index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    password_hash = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 # --- Schémas Pydantic ---
 
