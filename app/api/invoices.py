@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Optional
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
@@ -9,6 +10,7 @@ from app.core.database import get_db
 from app.core.tenant import get_tenant_id
 from app.models.invoice import InvoiceItemORM, InvoiceORM, InvoiceStatus
 from app.schemas.invoice import InvoiceCreate, InvoiceResponse
+from app.services.calculation_engine import calculate_invoice_totals
 from app.services.pdf_service import generate_invoice_pdf
 from app.services.treasury_service import collect_invoice
 from app.utils.number_to_words import amount_to_words
@@ -22,39 +24,47 @@ def create_invoice(
     db: Session = Depends(get_db),
     tenant_id: str = Depends(get_tenant_id),
 ):
-    total_ht = 0.0
-    total_tva = 0.0
-    db_items = []
-
-    for item in invoice_in.items:
-        line_ht = (item.quantity * item.unit_price_ht) - item.discount
-        line_tva = line_ht * (item.tva_rate / 100.0)
-        line_ttc = line_ht + line_tva
-
-        total_ht += line_ht
-        total_tva += line_tva
-
-        db_items.append(
-            InvoiceItemORM(
-                product_name=item.product_name,
-                image_url=item.image_url,
-                unit=item.unit,
-                quantity=item.quantity,
-                unit_price_ht=item.unit_price_ht,
-                tva_rate=item.tva_rate,
-                discount=item.discount,
-                total_ht=round(line_ht, 2),
-                total_tva=round(line_tva, 2),
-                total_ttc=round(line_ttc, 2),
-            )
+    try:
+        calc = calculate_invoice_totals([
+            {
+                "product_name": item.product_name,
+                "image_url": item.image_url,
+                "unit": item.unit,
+                "quantity": item.quantity,
+                "unit_price_ht": item.unit_price_ht,
+                "tva_rate": item.tva_rate,
+                "discount": item.discount,
+            }
+            for item in invoice_in.items
+        ])
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
         )
 
-    total_ht = round(total_ht, 2)
-    tax_amount = round(total_tva, 2)
-    total_ttc = round(total_ht + tax_amount, 2)
+    db_items = [
+        InvoiceItemORM(
+            product_name=line["product_name"],
+            image_url=line["image_url"],
+            unit=line["unit"],
+            quantity=line["quantity"],
+            unit_price_ht=line["unit_price_ht"],
+            tva_rate=line["tva_rate"],
+            discount=line["discount"],
+            total_ht=float(line["total_ht"]),
+            total_tva=float(line["total_tva"]),
+            total_ttc=float(line["total_ttc"]),
+        )
+        for line in calc["lines"]
+    ]
+
+    total_ht = float(calc["total_ht"])
+    tax_amount = float(calc["tax_amount"])
+    total_ttc = float(calc["total_ttc"])
 
     date_str = datetime.utcnow().strftime("%Y%m%d")
-    generated_number = f"{invoice_in.doc_type[:3]}-{date_str}-{str(__import__('uuid').uuid4())[:4].upper()}"
+    generated_number = f"{invoice_in.doc_type[:3]}-{date_str}-{str(uuid.uuid4())[:4].upper()}"
 
     words = amount_to_words(total_ttc, lang=invoice_in.language)
 
