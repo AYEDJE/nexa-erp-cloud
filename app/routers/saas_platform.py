@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_central_db
 from app.core.security import create_access_token, get_password_hash, normalize_email, verify_password
 from app.core.tenant_db import normalize_tenant_id
+from app.core.tenant_db import evict_tenant_cache, normalize_tenant_id
 from app.models.tenant_registry import (
     CompanyRegistryORM,
     SaasAccessGrantORM,
@@ -250,4 +251,45 @@ def enter_company_environment(
         "logical_database_name": company.logical_database_name,
         "environment_code": company.environment_code,
         "expires_at": grant.expires_at.isoformat(),
+    }
+
+class CompanyStatusUpdate(BaseModel):
+    status: str  # "active", "suspended", "rejected"
+    reason: str
+
+
+@router.patch("/companies/{tenant_id}/status")
+def update_company_status(
+    tenant_id: str,
+    body: CompanyStatusUpdate,
+    admin: SaasSuperAdminORM = Depends(get_platform_admin),
+    central: Session = Depends(get_central_db),
+):
+    allowed = {"active", "suspended", "rejected"}
+    new_status = (body.status or "").strip().lower()
+    if new_status not in allowed:
+        raise HTTPException(status_code=422, detail=f"Statut invalide. Valeurs acceptées : {sorted(allowed)}")
+    if len((body.reason or "").strip()) < 5:
+        raise HTTPException(status_code=422, detail="Un motif explicite (min. 5 caractères) est obligatoire.")
+
+    normalized = normalize_tenant_id(tenant_id)
+    company = central.query(CompanyRegistryORM).filter_by(tenant_id=normalized).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Entreprise introuvable.")
+
+    old_status = company.status
+    company.status = new_status
+    central.commit()
+
+    # Coupe immédiatement l'accès en mémoire sans supprimer les données
+    if new_status != "active":
+        evict_tenant_cache(normalized)
+
+    return {
+        "tenant_id": normalized,
+        "old_status": old_status,
+        "new_status": new_status,
+        "changed_by": admin.email,
+        "reason": body.reason.strip(),
+        "data_preserved": True,
     }
