@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 import os
+from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -26,9 +27,13 @@ from app.core.security import (
     decode_jwt_token,
     get_client_ip,
     get_password_hash,
+    is_password_reused,
+    needs_password_rehash,
     normalize_email,
     parse_user_agent,
     password_reset_fingerprint,
+    validate_password_policy,
+    verify_captcha_token,
     verify_password,
 )
 
@@ -36,10 +41,15 @@ from app.core.tenant_db import get_tenant_sessionmaker, normalize_tenant_id
 from app.models.rbac import RoleORM
 from app.models.tenant_registry import CompanyRegistryORM, TenantUserRegistryORM
 from app.models.user import Token, UserCreate, UserORM, UserResponse, UserType
-from app.models.security import UserDeviceORM, UserSessionORM
+from app.models.security import PasswordHistoryORM, UserDeviceORM, UserSessionORM
 from app.schemas.user import ForgotPasswordRequest, ResetPasswordRequest
 from app.services.mailer import send_email
 from app.services.saas_platform_service import ALLOWED_PLANS, record_login_event
+from app.services.session_guard import (
+    assert_ip_not_blocked,
+    record_failed_login,
+    reset_failed_logins,
+)
 from app.services.tenant_provisioning import provision_new_tenant
 
 router = APIRouter(prefix="/auth", tags=["SaaS authentification"])
@@ -58,9 +68,39 @@ def _workspace_payload(company: CompanyRegistryORM, user_type: str) -> dict:
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register_user(user_in: UserCreate, central: Session = Depends(get_central_db)):
+async def register_user(
+    user_in: UserCreate,
+    request: Request,
+    central: Session = Depends(get_central_db),
+):
+    client_ip = get_client_ip(request)
     email = normalize_email(str(user_in.email))
     tenant_id = normalize_tenant_id(user_in.tenant_id)
+
+    # --- 1. Vérification CAPTCHA backend (Google reCAPTCHA / hCaptcha) ---
+    captcha_token = request.headers.get("X-Captcha-Token") or getattr(user_in, "captcha_token", None)
+    captcha_provider = request.headers.get("X-Captcha-Provider") or getattr(user_in, "captcha_provider", "recaptcha")
+    if captcha_token:
+        ok, err_msg = await verify_captcha_token(captcha_provider, captcha_token, client_ip)
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err_msg)
+
+    # --- 2. Politique avancée de mot de passe (Point 6) ---
+    name_parts = (user_in.full_name or "").split()
+    first_name = name_parts[0] if name_parts else None
+    last_name = name_parts[-1] if len(name_parts) > 1 else None
+    pwd_errors = validate_password_policy(
+        user_in.password,
+        email=email,
+        first_name=first_name,
+        last_name=last_name,
+    )
+    if pwd_errors:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": "Mot de passe non conforme à la politique de sécurité.", "errors": pwd_errors},
+        )
+
     if user_in.user_type == UserType.SUPER_ADMIN:
         raise HTTPException(
             status_code=403,
@@ -109,16 +149,25 @@ def register_user(user_in: UserCreate, central: Session = Depends(get_central_db
                 status_code=400,
                 detail="Un utilisateur avec cet e-mail existe déjà dans cette entreprise.",
             )
+        hashed = get_password_hash(user_in.password)
         user = UserORM(
             tenant_id=tenant_id,
             email=email,
             full_name=user_in.full_name,
-            hashed_password=get_password_hash(user_in.password),
+            hashed_password=hashed,
             user_type=user_in.user_type,
             is_active=True,
         )
         tenant_db.add(user)
         tenant_db.flush()
+
+        # Enregistrement dans l'historique des mots de passe
+        tenant_db.add(PasswordHistoryORM(
+            tenant_id=tenant_id,
+            user_id=user.id,
+            password_hash=hashed,
+        ))
+
         if user.user_type == UserType.ADMIN or str(getattr(user.user_type, "value", user.user_type)) == UserType.ADMIN.value:
             admin_role = (
                 tenant_db.query(RoleORM)
@@ -146,6 +195,7 @@ def login_for_access_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
     central: Session = Depends(get_central_db),
 ):
+    client_ip = get_client_ip(request)
     email = normalize_email(form_data.username)
     mappings = central.query(TenantUserRegistryORM).filter_by(email=email, is_active=True).all()
     requested_tenant = request.headers.get("X-Tenant-ID")
@@ -158,7 +208,7 @@ def login_for_access_token(
             if mappings
             else "E-mail ou mot de passe incorrect."
         )
-        record_login_event(email=email, success=False, ip_address=get_client_ip(request), detail="routing")
+        record_login_event(email=email, success=False, ip_address=client_ip, detail="routing")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
     tenant_id = mappings[0].tenant_id
@@ -171,6 +221,9 @@ def login_for_access_token(
 
     tenant_db = get_tenant_sessionmaker(tenant_id)()
     try:
+        # --- Blocage IP temporaire : 5 tentatives / 5 minutes (Point 8) ---
+        assert_ip_not_blocked(tenant_db, client_ip)
+
         user = (
             tenant_db.query(UserORM)
             .filter(UserORM.email == email, UserORM.tenant_id == tenant_id)
@@ -186,6 +239,12 @@ def login_for_access_token(
                 ),
             )
         if not user or not verify_password(form_data.password, user.hashed_password):
+            blocked_secs = record_failed_login(
+                tenant_db,
+                tenant_id=tenant_id,
+                ip_address=client_ip,
+                email=email,
+            )
             if user:
                 from app.services.access_trace import record_connection
 
@@ -197,7 +256,7 @@ def login_for_access_token(
                     tenant_db,
                     user,
                     success=False,
-                    ip_address=get_client_ip(request),
+                    ip_address=client_ip,
                     user_agent=request.headers.get("User-Agent", ""),
                     detail="mot de passe incorrect",
                 )
@@ -206,9 +265,18 @@ def login_for_access_token(
                 email=email,
                 tenant_id=tenant_id,
                 success=False,
-                ip_address=get_client_ip(request),
+                ip_address=client_ip,
                 detail="credentials",
             )
+            if blocked_secs:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "message": "Trop de tentatives échouées. Adresse IP bloquée pendant 5 minutes.",
+                        "retry_after_seconds": blocked_secs,
+                    },
+                    headers={"Retry-After": str(blocked_secs)},
+                )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="E-mail ou mot de passe incorrect.",
@@ -217,10 +285,22 @@ def login_for_access_token(
         if not user.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur inactif.")
 
+        # Connexion réussie : remise à zéro du compteur IP + migration transparente vers Argon2id
+        reset_failed_logins(tenant_db, client_ip)
+        if needs_password_rehash(user.hashed_password):
+            new_hash = get_password_hash(form_data.password)
+            user.hashed_password = new_hash
+            tenant_db.add(PasswordHistoryORM(
+                tenant_id=tenant_id,
+                user_id=user.id,
+                password_hash=new_hash,
+            ))
+
         from app.core.rbac import canonical_user_type
 
         user_type = canonical_user_type(user.user_type)
         if user.is_two_factor_enabled:
+            tenant_db.commit()
             temp_token = create_temp_2fa_token(
                 {"sub": user.email, "tenant_id": tenant_id, "user_id": user.id, "user_type": user_type}
             )
@@ -228,7 +308,7 @@ def login_for_access_token(
                 email=email,
                 tenant_id=tenant_id,
                 success=True,
-                ip_address=get_client_ip(request),
+                ip_address=client_ip,
                 detail="2fa_challenge",
             )
             return {
@@ -238,7 +318,6 @@ def login_for_access_token(
                 **_workspace_payload(company, user_type),
             }
 
-        client_ip = get_client_ip(request)
         user_agent = request.headers.get("User-Agent", "")
         ua = parse_user_agent(user_agent)
         device_fp = compute_device_fingerprint(client_ip, user_agent)
@@ -263,7 +342,7 @@ def login_for_access_token(
                 )
             )
         else:
-            device.last_seen = __import__("datetime").datetime.utcnow()
+            device.last_seen = datetime.utcnow()
             device.last_ip = client_ip
 
         user.failed_login_attempts = 0
@@ -321,7 +400,19 @@ def login_for_access_token(
 # --- MOT DE PASSE OUBLIÉ / RÉINITIALISATION ---
 
 @router.post("/forgot-password")
-def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_central_db)):
+async def forgot_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    central: Session = Depends(get_central_db),
+):
+    client_ip = get_client_ip(request)
+    captcha_token = request.headers.get("X-Captcha-Token") or getattr(body, "captcha_token", None)
+    captcha_provider = request.headers.get("X-Captcha-Provider") or getattr(body, "captcha_provider", "recaptcha")
+    if captcha_token:
+        ok, err_msg = await verify_captcha_token(captcha_provider, captcha_token, client_ip)
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err_msg)
+
     email = normalize_email(str(body.email))
 
     query = central.query(TenantUserRegistryORM).filter_by(email=email, is_active=True)
@@ -330,7 +421,6 @@ def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_
     else:
         mappings = query.all()
 
-    # Réponse identique dans tous les cas (anti-énumération de comptes)
     generic = {
         "message": "Si un compte existe pour cet e-mail, un lien de réinitialisation vient d'être envoyé."
     }
@@ -339,8 +429,6 @@ def forgot_password(body: ForgotPasswordRequest, central: Session = Depends(get_
 
     tenant_id = mappings[0].tenant_id
 
-    # On scelle l'empreinte du mot de passe courant dans le jeton : dès que le
-    # mot de passe change, le jeton ne peut plus être réutilisé (usage unique).
     tenant_db = get_tenant_sessionmaker(tenant_id)()
     try:
         user = tenant_db.query(UserORM).filter_by(email=email, tenant_id=tenant_id).first()
@@ -391,18 +479,48 @@ def reset_password(body: ResetPasswordRequest, central: Session = Depends(get_ce
         if not user:
             raise HTTPException(status_code=400, detail="Lien invalide.")
 
-        # Usage unique : le lien n'est valable que si le mot de passe n'a pas
-        # encore changé depuis son émission.
         if not token_fingerprint or token_fingerprint != password_reset_fingerprint(user.hashed_password):
             raise HTTPException(
                 status_code=400,
                 detail="Ce lien a déjà été utilisé. Demandez-en un nouveau.",
             )
 
-        user.hashed_password = get_password_hash(body.new_password)
+        # Validation de la politique avancée de mot de passe
+        name_parts = (user.full_name or "").split()
+        pwd_errors = validate_password_policy(
+            body.new_password,
+            email=email,
+            first_name=name_parts[0] if name_parts else None,
+            last_name=name_parts[-1] if len(name_parts) > 1 else None,
+        )
+        if pwd_errors:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"message": "Nouveau mot de passe non conforme.", "errors": pwd_errors},
+            )
+
+        # Vérification de non-réutilisation (historique des anciens mots de passe)
+        history_rows = (
+            tenant_db.query(PasswordHistoryORM)
+            .filter_by(tenant_id=tenant_id, user_id=user.id)
+            .all()
+        )
+        old_hashes = [user.hashed_password] + [r.password_hash for r in history_rows]
+        if is_password_reused(body.new_password, old_hashes):
+            raise HTTPException(
+                status_code=400,
+                detail="Vous ne pouvez pas réutiliser un ancien mot de passe.",
+            )
+
+        new_hash = get_password_hash(body.new_password)
+        user.hashed_password = new_hash
         user.failed_login_attempts = 0
         user.locked_until = None
-        # Révoque toutes les sessions ouvertes par sécurité
+        tenant_db.add(PasswordHistoryORM(
+            tenant_id=tenant_id,
+            user_id=user.id,
+            password_hash=new_hash,
+        ))
         tenant_db.query(UserSessionORM).filter_by(user_id=user.id, is_revoked=False).update(
             {"is_revoked": True}, synchronize_session=False
         )
@@ -430,8 +548,6 @@ def google_login(
     request: Request,
     central: Session = Depends(get_central_db),
 ):
-    """Connexion via le bouton Google : vérifie le jeton, puis connecte le compte
-    NexaERP associé à cet e-mail (le même e-mail que la connexion classique)."""
     if not GOOGLE_CLIENT_ID:
         raise HTTPException(status_code=500, detail="Connexion Google non configurée côté serveur.")
 
@@ -516,7 +632,7 @@ def google_login(
                 )
             )
         else:
-            device.last_seen = __import__("datetime").datetime.utcnow()
+            device.last_seen = datetime.utcnow()
             device.last_ip = client_ip
 
         user.failed_login_attempts = 0
