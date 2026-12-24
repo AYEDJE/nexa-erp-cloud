@@ -10,8 +10,10 @@ from app.core.config import ALGORITHM, SECRET_KEY
 
 def normalize_database_url(url: str) -> str:
     value = (url or "").strip()
-    if value.startswith("postgres://"):
-        return "postgresql://" + value[len("postgres://"):]
+    # Pilote explicite : depuis SQLAlchemy 2.1, « postgresql:// » cherche psycopg 3, qui n'est pas installé ici.
+    for prefix in ("postgres://", "postgresql://"):
+        if value.startswith(prefix):
+            return "postgresql+psycopg2://" + value[len(prefix):]
     return value
 
 

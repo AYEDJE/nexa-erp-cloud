@@ -6,8 +6,10 @@ import pytest
 
 _workdir = tempfile.mkdtemp(prefix="nexa-tests-").replace("\\", "/")
 os.environ.update({
-    "DATABASE_URL": f"sqlite:///{_workdir}/erp.db",
-    "CENTRAL_DATABASE_URL": f"sqlite:///{_workdir}/central.db",
+    # NEXA_TEST_DATABASE_URL permet de rejouer la suite sur un PostgreSQL jetable.
+    "DATABASE_URL": os.getenv("NEXA_TEST_DATABASE_URL") or f"sqlite:///{_workdir}/erp.db",
+    "CENTRAL_DATABASE_URL": os.getenv("NEXA_TEST_DATABASE_URL") or f"sqlite:///{_workdir}/central.db",
+    "ROOM_UPLOAD_DIR": f"{_workdir}/rooms",
     "SECRET_KEY": "cle-de-test-uniquement-0123456789abcdef",
     "NEXA_SETUP_KEY": "cle-de-mise-en-service-de-test",
     "SESSION_IDLE_MINUTES": "30",

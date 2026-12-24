@@ -92,7 +92,7 @@ def test_role_blocks_unauthorised_module_and_backup_keeps_its_company():
     assert client.get("/audit/logs", headers=other).json() == [] or all(row["email"] != admin_email for row in client.get("/audit/logs", headers=other).json())
 
     tampered = json_copy(body)
-    tampered["products"].append({"name": "Injecté", "price": 1, "stock": 1})
+    tampered["tables"]["products"].append({"name": "Injecté", "price": 1, "stock": 1})
     assert client.post("/admin/backups/restore", json={"snapshot": tampered}, headers=admin).status_code == 400
     foreign = client.post("/admin/backups/restore", json={"snapshot": body}, headers=other)
     assert foreign.status_code == 400
