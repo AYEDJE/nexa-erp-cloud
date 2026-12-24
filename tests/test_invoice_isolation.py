@@ -13,11 +13,11 @@ def _company(prefix):
     assert client.post("/auth/register", json={
         "tenant_id": f"{prefix}-{suffix}",
         "email": email,
-        "password": "password123",
+        "password": "StrongPassword123!",
         "user_type": "admin",
         "company_name": prefix,
     }).status_code == 201
-    login = client.post("/auth/login", data={"username": email, "password": "password123"})
+    login = client.post("/auth/login", data={"username": email, "password": "StrongPassword123!"})
     assert login.status_code == 200
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 

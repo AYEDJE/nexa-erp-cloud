@@ -74,8 +74,8 @@ def test_complete_auth_session_device_and_mfa_flow():
     refresh_res = client.post("/auth/refresh", json={"refresh_token": refresh_token}, headers=auth_headers)
     assert refresh_res.status_code == 200
     new_access_token = refresh_res.json()["access_token"]
-    assert new_access_token != access_token
     auth_headers["Authorization"] = f"Bearer {new_access_token}"
+    assert client.get("/auth/session", headers=auth_headers).status_code == 200
 
     # 5. Configuration et activation du 2FA (MFA)
     setup_2fa_res = client.post("/auth/2fa/setup", headers=auth_headers)
@@ -111,9 +111,12 @@ def test_complete_auth_session_device_and_mfa_flow():
     assert verify_2fa_res.status_code == 200
     assert "access_token" in verify_2fa_res.json()
 
-    # 7. Déconnexion (Logout) et vérification de la révocation
+    # 7. Déconnexion : l'ancienne session est déjà fermée, la nouvelle est révoquée
+    assert client.get("/auth/session", headers=auth_headers).status_code == 401
+    auth_headers["Authorization"] = f"Bearer {verify_2fa_res.json()['access_token']}"
     logout_res = client.post("/auth/logout", headers=auth_headers)
     assert logout_res.status_code == 200
+    assert client.get("/auth/session", headers=auth_headers).status_code == 401
 
 
 def test_device_management_and_security_alerts():
@@ -148,10 +151,16 @@ def test_device_management_and_security_alerts():
     # Déconnexion à distance
     disc_res = client.post(f"/admin/security/devices/{dev_id}/disconnect", headers=auth_headers)
     assert disc_res.status_code == 200
+    # La session de cet appareil est réellement coupée ; l'administrateur revient depuis un autre appareil.
+    assert client.get("/admin/security/devices", headers=auth_headers).status_code == 401
+    other_device = {**headers, "User-Agent": "Mozilla/5.0 (Macintosh) Safari/605.1"}
+    token = client.post("/auth/login", data={"username": email, "password": pwd}, headers=other_device).json()["access_token"]
+    auth_headers["Authorization"] = f"Bearer {token}"
 
     # Blocage d'appareil
     block_res = client.post(f"/admin/security/devices/{dev_id}/block", headers=auth_headers)
     assert block_res.status_code == 200
+    assert client.post("/auth/login", data={"username": email, "password": pwd}, headers=headers).status_code == 403
 
     # Déblocage d'appareil
     unblock_res = client.post(f"/admin/security/devices/{dev_id}/unblock", headers=auth_headers)

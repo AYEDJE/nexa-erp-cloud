@@ -1,6 +1,7 @@
 """Une seule session active par utilisateur, avec fermeture après inactivité."""
 import os
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -93,6 +94,16 @@ def assert_active_session(payload: dict) -> None:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Cette session a été fermée par une nouvelle connexion.",
             )
+        # Le compte fait foi, pas le jeton : désactivation et changement de rôle sont immédiats.
+        from app.core.rbac import canonical_user_type
+        from app.models.user import UserORM
+
+        user = db.query(UserORM).filter(UserORM.id == session.user_id, UserORM.tenant_id == tenant_id).first()
+        if not user or user.is_active is False:
+            session.is_revoked = True
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Compte désactivé ou introuvable.")
+        payload["user_type"] = canonical_user_type(user.user_type)
         now = datetime.utcnow()
         expires = _naive(session.expires_at)
         if expires and expires < now:
@@ -127,6 +138,52 @@ def assert_active_session(payload: dict) -> None:
 # --- PROTECTION ANTI-FORCE BRUTE : 5 tentatives / 5 minutes (Point 8) ---
 MAX_FAILED_ATTEMPTS = 5
 BLOCK_DURATION_MINUTES = 5
+
+
+def assert_ip_allowed(ip_address: str) -> None:
+    """Blocage par IP commun à toute la plateforme : e-mails inconnus, toutes entreprises, Super Admin et 2FA.
+
+    S'appuie sur le journal central. Une connexion complète n'efface que les échecs du même e-mail.
+    """
+    from app.core.database import CentralSessionLocal
+    from app.models.tenant_registry import SaasLoginEventORM
+
+    now = datetime.utcnow()
+    window = timedelta(minutes=BLOCK_DURATION_MINUTES)
+    db = CentralSessionLocal()
+    try:
+        events = (
+            db.query(SaasLoginEventORM)
+            .filter(SaasLoginEventORM.ip_address == ip_address, SaasLoginEventORM.created_at >= now - 2 * window)
+            .order_by(SaasLoginEventORM.id.desc())
+            .all()
+        )
+    finally:
+        db.close()
+    cleared, failures = set(), []
+    for event in events:  # du plus récent au plus ancien
+        if event.success:
+            if event.detail != "2fa_challenge":
+                cleared.add(event.email)
+        elif event.email not in cleared and event.detail != "tenant_required":
+            failures.append(_naive(event.created_at))
+    if not failures:
+        return
+    latest = max(failures)
+    if sum(1 for moment in failures if moment >= latest - window) < MAX_FAILED_ATTEMPTS:
+        return
+    remaining = int((latest + window - now).total_seconds())
+    if remaining <= 0:
+        return
+    minutes, seconds = divmod(remaining, 60)
+    raise HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail={
+            "message": f"Trop de tentatives échouées. Réessayez dans {minutes} min {seconds:02d} s.",
+            "retry_after_seconds": remaining,
+        },
+        headers={"Retry-After": str(max(1, remaining))},
+    )
 
 
 def assert_ip_not_blocked(db: Session, ip_address: str) -> None:

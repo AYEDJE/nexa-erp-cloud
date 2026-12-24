@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import os
 import re
 import secrets
@@ -21,6 +22,7 @@ from app.core.config import (
     RESET_TOKEN_EXPIRE_MINUTES,
     SECRET_KEY,
     TEMP_TOKEN_EXPIRE_MINUTES,
+    TRUSTED_IP_HEADER,
 )
 
 # --- 1. HACHAGE ARGON2ID (avec compatibilité ascendante bcrypt) ---
@@ -262,9 +264,14 @@ def generate_backup_codes(count: int = 8) -> List[str]:
 
 # --- 5. IDENTIFICATION APPAREIL & IP ---
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    """Adresse du client. X-Forwarded-For est modifiable par l'appelant : seul l'en-tête
+    configuré (TRUSTED_IP_HEADER), réécrit par le proxy de confiance, est pris en compte."""
+    if TRUSTED_IP_HEADER:
+        candidate = request.headers.get(TRUSTED_IP_HEADER, "").strip()
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            pass
     return request.client.host if request.client else "127.0.0.1"
 
 

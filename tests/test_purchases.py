@@ -11,7 +11,7 @@ def _company(prefix):
     suffix = uuid.uuid4().hex[:8]
     tenant = f"{prefix}-{suffix}"
     email = f"{prefix}-{suffix}@example.com"
-    password = "password123"
+    password = "StrongPassword123!"
     assert client.post("/auth/register", json={
         "tenant_id": tenant,
         "email": email,

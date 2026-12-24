@@ -21,3 +21,6 @@ htmlcov/
 # OS generated
 .DS_Store
 Thumbs.db
+
+# Pièces jointes des salles (données des entreprises)
+private_uploads/

@@ -105,8 +105,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    if (password.length < 6) {
-      showAlert('Le mot de passe doit contenir au moins 6 caractères.');
+    if (password.length < 12) {
+      showAlert('Le mot de passe doit contenir au moins 12 caractères.');
       return;
     }
 
@@ -140,7 +140,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const detail =
           typeof data.detail === 'string'
             ? data.detail
-            : JSON.stringify(data.detail);
+            : (data.detail?.errors || []).join(' ');
 
         showAlert(
           detail || `Erreur d'inscription : HTTP ${response.status}`

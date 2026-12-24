@@ -257,8 +257,8 @@ document.addEventListener("DOMContentLoaded", () => {
             alert(tr("pw_mismatch"));
             return;
         }
-        if (password.length < 8) {
-            alert(tr("Le mot de passe doit contenir au moins 8 caractères."));
+        if (password.length < 12) {
+            alert(tr("Le mot de passe doit contenir au moins 12 caractères."));
             return;
         }
 
