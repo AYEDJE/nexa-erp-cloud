@@ -10,7 +10,7 @@ client = TestClient(app)
 def _company(prefix):
     suffix = uuid.uuid4().hex[:8]
     email = f"{prefix}-{suffix}@example.com"
-    password = "password123"
+    password = "StrongPassword123!"
     assert client.post("/auth/register", json={
         "tenant_id": f"{prefix}-{suffix}",
         "email": email,

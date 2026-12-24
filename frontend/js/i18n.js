@@ -214,7 +214,7 @@
     ["Email professionnel de connexion *", "Professional login email *", "البريد المهني لتسجيل الدخول *"],
     ["Mot de passe de sécurité *", "Security password *", "كلمة مرور الأمان *"],
     ["Confirmer le mot de passe *", "Confirm password *", "تأكيد كلمة المرور *"],
-    ["Minimum 8 caractères", "Minimum 8 characters", "8 أحرف على الأقل"],
+    ["Minimum 12 caractères", "Minimum 12 characters", "12 حرفًا على الأقل"],
     ["Abonnement SaaS & Justificatif KYC", "SaaS Subscription & KYC Document", "اشتراك SaaS ووثيقة KYC"],
     ["Choisissez votre formule de démarrage :", "Choose your starting plan:", "اختر باقة البداية:"],
     ["Essai Gratuit", "Free Trial", "تجربة مجانية"],
@@ -226,7 +226,7 @@
     ["Votre entreprise est déjà enregistrée ?", "Is your company already registered?", "هل شركتك مسجلة بالفعل؟"],
     ["Se connecter à l'espace de gestion →", "Sign in to the management space →", "تسجيل الدخول إلى مساحة الإدارة ←"],
     ["Les deux mots de passe ne correspondent pas.", "The two passwords do not match.", "كلمتا المرور غير متطابقتين."],
-    ["Le mot de passe doit contenir au moins 8 caractères.", "The password must contain at least 8 characters.", "يجب أن تحتوي كلمة المرور على 8 أحرف على الأقل."],
+    ["Le mot de passe doit contenir au moins 12 caractères.", "The password must contain at least 12 characters.", "يجب أن تحتوي كلمة المرور على 12 حرفًا على الأقل."],
     ["L'identifiant cloud est obligatoire.", "The cloud ID is required.", "المعرّف السحابي إلزامي."],
 
     // Messages génériques

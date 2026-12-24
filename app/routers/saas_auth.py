@@ -37,7 +37,7 @@ from app.core.security import (
     verify_password,
 )
 
-from app.core.tenant_db import get_tenant_sessionmaker, normalize_tenant_id
+from app.core.tenant_db import get_tenant_sessionmaker, normalize_tenant_id, tenant_database_name
 from app.models.rbac import RoleORM
 from app.models.tenant_registry import CompanyRegistryORM, TenantUserRegistryORM
 from app.models.user import Token, UserCreate, UserORM, UserResponse, UserType
@@ -46,6 +46,7 @@ from app.schemas.user import ForgotPasswordRequest, ResetPasswordRequest
 from app.services.mailer import send_email
 from app.services.saas_platform_service import ALLOWED_PLANS, record_login_event
 from app.services.session_guard import (
+    assert_ip_allowed,
     assert_ip_not_blocked,
     record_failed_login,
     reset_failed_logins,
@@ -53,6 +54,26 @@ from app.services.session_guard import (
 from app.services.tenant_provisioning import provision_new_tenant
 
 router = APIRouter(prefix="/auth", tags=["SaaS authentification"])
+
+
+def _assert_workspace_is_free(central: Session, tenant_id: str) -> None:
+    """Une inscription ne doit jamais ouvrir une base qui sert, ou a servi, à une autre entreprise.
+
+    « a-b » et « a_b » donnent le même nom de base ; et une base peut survivre à la perte du registre
+    central, auquel cas le nouvel inscrit deviendrait administrateur des anciennes données.
+    """
+    taken = central.query(CompanyRegistryORM).filter_by(database_name=tenant_database_name(tenant_id)).first()
+    if taken is None:
+        leftover = get_tenant_sessionmaker(tenant_id, allow_unregistered=True)()
+        try:
+            taken = leftover.query(UserORM.id).first()
+        finally:
+            leftover.close()
+    if taken is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cet identifiant d'entreprise n'est pas disponible. Choisissez-en un autre.",
+        )
 
 
 def _workspace_payload(company: CompanyRegistryORM, user_type: str) -> dict:
@@ -130,6 +151,7 @@ async def register_user(
             status_code=422,
             detail="Le premier compte d'une entreprise doit être son administrateur.",
         )
+    _assert_workspace_is_free(central, tenant_id)
     provision_new_tenant(
         tenant_id,
         company_name=user_in.company_name or tenant_id,
@@ -196,6 +218,7 @@ def login_for_access_token(
     central: Session = Depends(get_central_db),
 ):
     client_ip = get_client_ip(request)
+    assert_ip_allowed(client_ip)
     email = normalize_email(form_data.username)
     mappings = central.query(TenantUserRegistryORM).filter_by(email=email, is_active=True).all()
     requested_tenant = request.headers.get("X-Tenant-ID")
@@ -208,7 +231,7 @@ def login_for_access_token(
             if mappings
             else "E-mail ou mot de passe incorrect."
         )
-        record_login_event(email=email, success=False, ip_address=client_ip, detail="routing")
+        record_login_event(email=email, success=False, ip_address=client_ip, detail="tenant_required" if mappings else "routing")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
     tenant_id = mappings[0].tenant_id

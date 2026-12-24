@@ -18,7 +18,7 @@ def _register(prefix):
     assert client.post("/auth/register", json={
         "tenant_id": f"{prefix}-{suffix}",
         "email": email,
-        "password": "password123",
+        "password": "StrongPassword123!",
         "user_type": "admin",
         "company_name": prefix,
     }).status_code == 201
@@ -26,7 +26,7 @@ def _register(prefix):
 
 
 def _login(email):
-    response = client.post("/auth/login", data={"username": email, "password": "password123"})
+    response = client.post("/auth/login", data={"username": email, "password": "StrongPassword123!"})
     assert response.status_code == 200
     return response.json()["access_token"]
 
@@ -63,7 +63,7 @@ def test_role_blocks_unauthorised_module_and_backup_keeps_its_company():
     other = {"Authorization": f"Bearer {_login(other_email)}"}
     created = client.post("/users/", json={
         "email": f"magasin-{uuid.uuid4().hex[:6]}@example.com",
-        "password": "password123",
+        "password": "StrongPassword123!",
         "full_name": "Magasinier",
         "role": "stock",
     }, headers=admin)
