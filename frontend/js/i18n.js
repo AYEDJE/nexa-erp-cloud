@@ -108,7 +108,7 @@
     ["Ligne de produit ou service", "Product or service line", "بند المنتج أو الخدمة"],
     ["Désignation de la prestation / article *", "Service / item description *", "وصف الخدمة / المنتج *"],
     ["Quantité *", "Quantity *", "الكمية *"],
-    ["Prix unitaire HT (€) *", "Unit price excl. tax (€) *", "سعر الوحدة دون ضريبة (€) *"],
+    ["Prix unitaire HT (FCFA) *", "Unit price excl. tax (FCFA) *", "سعر الوحدة دون ضريبة (FCFA) *"],
     ["Taux TVA (%)", "VAT rate (%)", "نسبة الضريبة (%)"],
     ["Conditions de règlement", "Payment terms", "شروط الدفع"],
     ["Paiement à 30 jours", "Payment within 30 days", "الدفع خلال 30 يومًا"],
@@ -515,7 +515,7 @@
   /* ---------- Formatage selon la langue ---------- */
   const locale = () => LANGS[currentLang].locale;
   const fmtNumber = (n, o) => Number(n || 0).toLocaleString(locale(), o || { minimumFractionDigits: 2 });
-  const fmtMoney  = (n, cur) => fmtNumber(n) + ' ' + (cur || '€');
+  const fmtMoney  = (n, cur) => fmtNumber(n) + ' ' + (cur || 'FCFA');
   const fmtDate   = (d, o) => new Date(d).toLocaleDateString(locale(), o || { day: '2-digit', month: 'long', year: 'numeric' });
 
   window.i18n = {

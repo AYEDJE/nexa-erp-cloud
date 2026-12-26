@@ -331,7 +331,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const entier = Math.floor(total);
         const centimes = Math.round((total - entier) * 100);
 
-        let texte = nbVersLettres(entier) + " dinars / euros";
+        let texte = nbVersLettres(entier) + " dinars / FCFA";
         if (centimes > 0) {
             texte += " et " + nbVersLettres(centimes) + " centimes";
         }
