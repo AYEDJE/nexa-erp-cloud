@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 from app.core.database import CentralSessionLocal, get_db
 from app.core.tenant import get_current_tenant_id
 from app.core.rbac import RoleChecker
-from app.core.security import get_password_hash, normalize_email
+from app.core.security import get_password_hash, normalize_email, validate_password_policy
 from app.models.rbac import RoleORM
+from app.models.security import PasswordHistoryORM
 from app.models.tenant_registry import TenantUserRegistryORM
 from app.models.user import UserORM
 from app.schemas.user import UserResponse, UserUpdate
@@ -114,6 +115,16 @@ def create_tenant_user(
     if db.query(UserORM).filter(UserORM.email == email).first():
         raise HTTPException(status_code=400, detail="Un utilisateur avec cet e-mail existe déjà.")
 
+    names = (data.full_name or "").split()
+    errors = validate_password_policy(
+        data.password,
+        email=email,
+        first_name=names[0] if names else None,
+        last_name=names[-1] if len(names) > 1 else None,
+    )
+    if errors:
+        raise HTTPException(status_code=422, detail="Mot de passe non conforme : " + " ".join(errors))
+
     role_label, user_type = (None, data.user_type or "staff")
     if data.role:
         if data.role not in ROLE_CATALOG:
@@ -142,11 +153,16 @@ def create_tenant_user(
         is_active=True,
     )
     db.add(user)
+    db.flush()
+    history = PasswordHistoryORM(tenant_id=tenant_id, user_id=user.id, password_hash=user.hashed_password)
+    db.add(history)
     db.commit()
     db.refresh(user)
     try:
         _sync_routing(tenant_id, email, True)
     except Exception as exc:
+        db.delete(history)
+        db.flush()
         db.delete(user)
         db.commit()
         raise HTTPException(status_code=500, detail="Impossible d'enregistrer le routage de cet utilisateur.") from exc

@@ -14,12 +14,14 @@ def global_search(
     tenant_id: str,
     user_type: str = "staff",
     category: Optional[str] = None,
-    limit: int = 50
+    limit: int = 50,
+    modules: Optional[set] = None,
 ) -> Dict[str, Any]:
     """
     Moteur de recherche global et transversal multi-modules.
     Garantit l'isolation stricte par tenant et applique les autorisations RBAC de l'utilisateur.
     """
+    can_see = lambda module: modules is None or module in modules  # noqa: E731
     clean_q = f"%{query.strip()}%"
     results: Dict[str, List[Dict[str, Any]]] = {
         "products": [],
@@ -31,7 +33,7 @@ def global_search(
     total_found = 0
 
     # 1. Recherche Produits
-    if category in [None, "products"]:
+    if category in [None, "products"] and can_see("stocks"):
         prods = db.query(ProductORM).filter(
             ProductORM.tenant_id == tenant_id,
             or_(
@@ -52,7 +54,7 @@ def global_search(
         total_found += len(results["products"])
 
     # 2. Recherche Factures & Documents
-    if category in [None, "invoices"]:
+    if category in [None, "invoices"] and can_see("facturation"):
         invs = db.query(InvoiceORM).filter(
             InvoiceORM.tenant_id == tenant_id,
             or_(
@@ -75,7 +77,7 @@ def global_search(
         total_found += len(results["invoices"])
 
     # 3. Recherche Entrepôts & Stocks
-    if category in [None, "warehouses"]:
+    if category in [None, "warehouses"] and can_see("stocks"):
         whs = db.query(WarehouseORM).filter(
             WarehouseORM.tenant_id == tenant_id,
             or_(

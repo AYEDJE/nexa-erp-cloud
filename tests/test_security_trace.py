@@ -15,11 +15,11 @@ def _company(prefix):
     assert client.post("/auth/register", json={
         "tenant_id": tenant,
         "email": email,
-        "password": "password123",
+        "password": "StrongPassword123!",
         "user_type": "admin",
         "company_name": prefix,
     }).status_code == 201
-    login = client.post("/auth/login", data={"username": email, "password": "password123"})
+    login = client.post("/auth/login", data={"username": email, "password": "StrongPassword123!"})
     assert login.status_code == 200
     return email, {"Authorization": f"Bearer {login.json()['access_token']}"}
 
@@ -75,7 +75,7 @@ def test_login_history_activity_and_notifications_stay_inside_the_company():
         "telegram_enabled": True,
     }, headers=owner).status_code == 200
 
-    again = client.post("/auth/login", data={"username": email, "password": "password123"})
+    again = client.post("/auth/login", data={"username": email, "password": "StrongPassword123!"})
     assert again.status_code == 200
     owner = {"Authorization": f"Bearer {again.json()['access_token']}"}
     latest = {}
@@ -94,12 +94,12 @@ def test_staff_only_sees_their_own_trace():
     staff_email = f"collab-{suffix}@example.com"
     created = client.post("/users/", json={
         "email": staff_email,
-        "password": "password123",
+        "password": "StrongPassword123!",
         "full_name": "Collaborateur",
         "user_type": "staff",
     }, headers=admin)
     assert created.status_code == 201
-    login = client.post("/auth/login", data={"username": staff_email, "password": "password123"})
+    login = client.post("/auth/login", data={"username": staff_email, "password": "StrongPassword123!"})
     assert login.status_code == 200
     staff = {"Authorization": f"Bearer {login.json()['access_token']}"}
 

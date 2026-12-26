@@ -1,12 +1,18 @@
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_central_db
-from app.core.security import create_access_token, get_password_hash, normalize_email, verify_password
-from app.core.tenant_db import normalize_tenant_id
+from app.core.security import (
+    create_access_token,
+    get_client_ip,
+    get_password_hash,
+    normalize_email,
+    validate_password_policy,
+    verify_password,
+)
 from app.core.tenant_db import evict_tenant_cache, normalize_tenant_id
 from app.models.tenant_registry import (
     CompanyRegistryORM,
@@ -17,6 +23,7 @@ from app.models.tenant_registry import (
     SaasSuperAdminORM,
 )
 from app.services.saas_platform_service import record_audit, record_login_event
+from app.services.session_guard import assert_ip_allowed
 
 router = APIRouter(prefix="/saas", tags=["Plateforme SaaS"])
 
@@ -95,6 +102,9 @@ def bootstrap_super_admin(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Clé de mise en service invalide.")
     if central.query(SaasSuperAdminORM).count():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Un super administrateur existe déjà.")
+    errors = validate_password_policy(body.password, email=str(body.email))
+    if errors:
+        raise HTTPException(status_code=422, detail={"message": "Mot de passe non conforme.", "errors": errors})
     admin = SaasSuperAdminORM(
         email=normalize_email(str(body.email)),
         full_name=(body.full_name or "").strip() or None,
@@ -108,16 +118,18 @@ def bootstrap_super_admin(
 
 
 @router.post("/login")
-def login_super_admin(body: SuperAdminLogin, central: Session = Depends(get_central_db)):
+def login_super_admin(body: SuperAdminLogin, request: Request, central: Session = Depends(get_central_db)):
+    client_ip = get_client_ip(request)
+    assert_ip_allowed(client_ip)
     email = normalize_email(str(body.email))
     admin = central.query(SaasSuperAdminORM).filter_by(email=email).first()
     if not admin or not admin.is_active or not verify_password(body.password, admin.hashed_password):
-        record_login_event(email=email, success=False, detail="super_admin")
+        record_login_event(email=email, success=False, ip_address=client_ip, detail="super_admin")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="E-mail ou mot de passe incorrect.")
     admin.last_login_at = datetime.utcnow()
     central.commit()
     token = create_access_token({"sub": admin.email, "actor": "super_admin", "user_type": "super_admin", "super_admin_id": admin.id})
-    record_login_event(email=email, success=True, detail="super_admin")
+    record_login_event(email=email, success=True, ip_address=client_ip, detail="super_admin")
     record_audit("super_admin", "super_admin_login", actor_email=email)
     return {"access_token": token, "token_type": "bearer", "workspace": "plateforme", "user_type": "super_admin"}
 
@@ -280,6 +292,13 @@ def update_company_status(
     old_status = company.status
     company.status = new_status
     central.commit()
+    record_audit(
+        "super_admin",
+        "company_status_changed",
+        actor_email=admin.email,
+        tenant_id=normalized,
+        detail=f"{old_status} -> {new_status} | motif : {body.reason.strip()}",
+    )
 
     # Coupe immédiatement l'accès en mémoire sans supprimer les données
     if new_status != "active":

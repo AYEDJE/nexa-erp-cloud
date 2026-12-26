@@ -301,6 +301,16 @@ def _complete_2fa_login(req_body, request, db, payload):
             detail="2FA non configuré pour cet utilisateur.",
         )
 
+    from app.services.saas_platform_service import record_login_event
+    from app.services.session_guard import assert_ip_allowed
+
+    client_ip = get_client_ip(request)
+    assert_ip_allowed(client_ip)
+    if user.is_active is False:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur inactif.")
+    if user.locked_until and user.locked_until > datetime.utcnow():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte temporairement verrouillé. Réessayez plus tard.")
+
     code_valid = verify_totp_code(user.two_factor_secret, req_body.code)
 
     # Vérifie aussi les codes de secours à usage unique.
@@ -318,18 +328,26 @@ def _complete_2fa_login(req_body, request, db, payload):
             user.backup_codes = ",".join(backup_list)
 
     if not code_valid:
+        user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+        if user.failed_login_attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
+            user.locked_until = datetime.utcnow() + timedelta(minutes=LOCKOUT_DURATION_MINUTES)
+        db.commit()
+        record_login_event(email=user.email, tenant_id=user.tenant_id, success=False, ip_address=client_ip, detail="2fa")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Code 2FA invalide ou expiré.",
         )
 
-    client_ip = get_client_ip(request)
+    user.failed_login_attempts = 0
+    user.locked_until = None
     user_agent = request.headers.get("User-Agent", "")
     ua_info = parse_user_agent(user_agent)
     device_fp = payload.get("device_fp") or compute_device_fingerprint(
         client_ip,
         user_agent,
     )
+    if db.query(UserDeviceORM).filter_by(user_id=user.id, device_identifier=device_fp, status="blocked").first():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cet appareil est bloqué.")
 
     payload_base = {
         "sub": user.email,
@@ -348,6 +366,7 @@ def _complete_2fa_login(req_body, request, db, payload):
     from app.services.access_trace import dispatch_login_notifications, record_connection
     record_connection(db, user, success=True, ip_address=client_ip, user_agent=user_agent, detail="2fa")
     db.commit()
+    record_login_event(email=user.email, tenant_id=user.tenant_id, success=True, ip_address=client_ip, detail="2fa")
     dispatch_login_notifications(user.tenant_id, user.id, client_ip)
 
     return {
@@ -373,6 +392,12 @@ def setup_two_factor(
         raise HTTPException(
             status_code=404,
             detail="Utilisateur introuvable.",
+        )
+
+    if user.is_two_factor_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le 2FA est déjà actif. Désactivez-le avec un code valide avant de le reconfigurer.",
         )
 
     secret = generate_2fa_secret()

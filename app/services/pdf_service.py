@@ -1,5 +1,7 @@
 import io
+from enum import Enum
 from typing import Union, Dict, Any
+from xml.sax.saxutils import escape
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -128,9 +130,21 @@ TRANSLATIONS = {
 
 def _get_val(obj: Any, key: str, default: Any = "") -> Any:
     """Utilitaire pour extraire une valeur depuis un dict ou un objet ORM/Pydantic"""
-    if isinstance(obj, dict):
-        return obj.get(key, default)
-    return getattr(obj, key, default)
+    value = obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+    # ReportLab interprète le texte comme du balisage : « A & B <x> » ferait échouer le document.
+    return escape(value) if isinstance(value, str) and not isinstance(value, Enum) else value
+
+
+# Clés de titre par type de document ; les libellés sont dans TRANSLATIONS.
+TITLE_KEYS = {
+    "INVOICE": "title_invoice",
+    "QUOTE": "title_quote",
+    "PROFORMA": "title_proforma",
+    "DELIVERY_NOTE": "title_delivery",
+    "CREDIT_NOTE": "title_credit",
+}
+
+
 def _fmt_amount(value: Any) -> str:
     """Formate un montant FCFA proprement (sans décimales inutiles si entier)."""
     num = float(value or 0.0)
@@ -195,12 +209,18 @@ def generate_invoice_pdf(invoice_data: Any, lang: str = "fr") -> bytes:
         fontName='Helvetica-Bold'
     )
 
+    # Un Paragraph ignore le TEXTCOLOR du tableau : la couleur doit venir du style.
+    header_style = ParagraphStyle(
+        'InvoiceTableHeader',
+        parent=bold_style,
+        textColor=colors.white
+    )
+
     story = []
 
     # 1. En-tête : Titre & Numéro
     doc_type = _get_val(invoice_data, "doc_type", "INVOICE")
-    doc_title_key = f"title_{str(doc_type).lower()}"
-    title_text = t.get(doc_title_key, t["title_invoice"])
+    title_text = t[TITLE_KEYS.get(str(getattr(doc_type, "value", doc_type)).upper(), "title_invoice")]
     inv_number = _get_val(invoice_data, "number", _get_val(invoice_data, "invoice_number", "N/A"))
 
     story.append(Paragraph(f"{title_text} {t['num']} {inv_number}", title_style))
@@ -279,12 +299,12 @@ def generate_invoice_pdf(invoice_data: Any, lang: str = "fr") -> bytes:
     items = _get_val(invoice_data, "items", [])
     table_data = [
         [
-            Paragraph(f"<b>{t['item']}</b>", bold_style),
-            Paragraph(f"<b>{t['unit']}</b>", bold_style),
-            Paragraph(f"<b>{t['qty']}</b>", bold_style),
-            Paragraph(f"<b>{t['price_ht']}</b>", bold_style),
-            Paragraph(f"<b>{t['tva']} %</b>", bold_style),
-            Paragraph(f"<b>{t['total_ht']}</b>", bold_style)
+            Paragraph(f"<b>{t['item']}</b>", header_style),
+            Paragraph(f"<b>{t['unit']}</b>", header_style),
+            Paragraph(f"<b>{t['qty']}</b>", header_style),
+            Paragraph(f"<b>{t['price_ht']}</b>", header_style),
+            Paragraph(f"<b>{t['tva']} %</b>", header_style),
+            Paragraph(f"<b>{t['total_ht']}</b>", header_style)
         ]
     ]
 

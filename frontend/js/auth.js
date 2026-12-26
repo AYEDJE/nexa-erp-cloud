@@ -152,6 +152,25 @@ async function logout() {
 }
 const loginForm = document.getElementById('login-form');
 
+// Affichage seulement : le blocage est appliqué par le serveur.
+function startLoginCountdown(seconds, box) {
+  const button = loginForm.querySelector('[type="submit"]');
+  const end = Date.now() + seconds * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    if (button) button.disabled = left > 0;
+    if (box) {
+      box.style.display = 'block';
+      box.textContent = left > 0
+        ? `Trop de tentatives échouées. Réessayez dans ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.`
+        : 'Vous pouvez réessayer.';
+    }
+    if (left === 0) clearInterval(timer);
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+}
+
 if (loginForm) {
   const notice = sessionStorage.getItem('login_notice');
   const errorMsgBox = document.getElementById('error-msg');
@@ -197,6 +216,11 @@ if (loginForm) {
       const data = await response.json();
 
       if (!response.ok) {
+        if (response.status === 429 && data.detail?.retry_after_seconds) {
+          startLoginCountdown(Number(data.detail.retry_after_seconds), errorMsg);
+          return;
+        }
+
         const detail =
           typeof data.detail === 'string'
             ? data.detail

@@ -5,7 +5,21 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SECRET_KEY = os.getenv("SECRET_KEY", "nexa_erp_secret_key_change_me_in_production")
+DEFAULT_SECRET_KEY = "nexa_erp_secret_key_change_me_in_production"
+# Render définit RENDER=true sur ses serveurs ; ENVIRONMENT=production couvre les autres hébergeurs.
+IS_PRODUCTION = bool(os.getenv("RENDER")) or os.getenv("ENVIRONMENT", "").strip().lower() == "production"
+
+
+def check_secret_key(value: str, production: bool) -> str:
+    """La clé par défaut est publique (dépôt Git) : l'utiliser permettrait de forger n'importe quel jeton."""
+    if production and (value == DEFAULT_SECRET_KEY or len(value) < 32):
+        raise RuntimeError("SECRET_KEY absente, publique ou inférieure à 32 caractères : démarrage refusé en production.")
+    return value
+
+
+SECRET_KEY = check_secret_key(os.getenv("SECRET_KEY", DEFAULT_SECRET_KEY), IS_PRODUCTION)
+# En-tête posé par le proxy de confiance et contenant l'adresse réelle du client. Vide = connexion directe.
+TRUSTED_IP_HEADER = os.getenv("TRUSTED_IP_HEADER", "cf-connecting-ip" if os.getenv("RENDER") else "").strip()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "30"))

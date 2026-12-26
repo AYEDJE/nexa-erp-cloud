@@ -1,3 +1,4 @@
+import os
 import uuid
 
 from fastapi.testclient import TestClient
@@ -179,9 +180,11 @@ def test_super_admin_sees_the_platform_and_needs_a_grant_to_enter_a_company():
     finally:
         central.close()
 
-    bootstrap = client.post("/saas/bootstrap", json={"email": f"root-{suffix}@example.com", "password": password, "full_name": "Super Admin"})
+    assert client.post("/saas/bootstrap", json={"email": "x@example.com", "password": password}).status_code == 403
+    setup = {"X-Setup-Key": os.environ["NEXA_SETUP_KEY"]}
+    bootstrap = client.post("/saas/bootstrap", json={"email": f"root-{suffix}@example.com", "password": password, "full_name": "Super Admin"}, headers=setup)
     assert bootstrap.status_code == 201, bootstrap.text
-    again = client.post("/saas/bootstrap", json={"email": f"other-{suffix}@example.com", "password": password})
+    again = client.post("/saas/bootstrap", json={"email": f"other-{suffix}@example.com", "password": password}, headers=setup)
     assert again.status_code == 409
 
     platform = client.post("/saas/login", json={"email": f"root-{suffix}@example.com", "password": password})
@@ -215,6 +218,8 @@ def test_super_admin_sees_the_platform_and_needs_a_grant_to_enter_a_company():
     assert entered.json()["tenant_id"] == tenant
 
     support_headers = {"Authorization": f"Bearer {entered.json()['access_token']}"}
+    assert client.get("/products/", headers=support_headers).status_code == 403
+    support_headers["X-Admin-Access-Reason"] = "Support demande par le client"
     visible = client.get("/products/", headers=support_headers)
     assert visible.status_code == 200, visible.text
     assert [item["name"] for item in visible.json()] == ["Secret Grant"]
